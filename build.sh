@@ -4,13 +4,14 @@
 # It needs LLVM (clang++, clang-cl, lld-link, llvm-lib), a checkout of Kerosene (https://github.com/ACDevkit/Kerosene)
 # for the add-on header and the ViceHook SDK, and an MSVC sysroot in the layout clang-cl's -winsysroot takes (a folder
 # holding "VC" and "Windows Kits"). Say where they are in the environment, or in a file build.local.sh next to this one
-# (not kept in git), which is read first:
+# (not kept in git), which is read before they are used:
 #     KEROSENE_SRC=/path/to/Kerosene
 #     MSVC_SYSROOT=/path/to/msvc
 #     LLVM_BIN=/path/to/llvm/bin        (only if the LLVM tools are not on the PATH)
 #
 # Refuses to run while a wineserver is up: the game may be running, and a build must not compete with it.
-# BUILD_WHILE_GAME_RUNS=1 skips that, for when you choose to build anyway (run it under nice then).
+# BUILD_WHILE_GAME_RUNS=1 in the environment skips that (build.local.sh is read after this check, so it cannot set
+# it), for when you choose to build anyway (run it under nice then).
 if [ -z "$BUILD_WHILE_GAME_RUNS" ] && [ "$(pgrep -x wineserver | wc -l)" != "0" ]; then
     echo "wineserver is running (the game may be up): not building." >&2
     exit 1
@@ -34,5 +35,5 @@ echo "== RouteArrows.asi"
     /O2 /EHsc /MT /LD /utf-8 /W3 /Brepro /D_CRT_SECURE_NO_WARNINGS "/I$K/sdk/vicehook/inc" "/I$K/include" \
     /c "$P/route_probe.cpp" "/Fo$B/route_probe.obj" || exit 1
 "${T}lld-link" /nologo /DLL /MACHINE:X64 /Brepro "/winsysroot:$sdk" "/LIBPATH:$B" "$B/route_probe.obj" ViceHook.lib \
-    user32.lib "/OUT:$B/RouteArrows.asi" || exit 1
+    "/OUT:$B/RouteArrows.asi" || exit 1
 echo "built $B/RouteArrows.asi"

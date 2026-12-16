@@ -1,5 +1,6 @@
-// Route Arrows: the parts that need neither Windows nor the game (the route arrows' and the hints' decisions and their
-// chevrons' pose and pulse), so they can be tested natively. Plain C++17.
+// Route Arrows: the parts that need neither Windows nor the game (the route arrows' and the hints' decisions, the nudge
+// and standing-still watches, and their chevrons' ground, pose, colours and pulse), so they can be tested natively.
+// Plain C++17.
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -181,8 +182,11 @@ constexpr size_t smoothPoints(double length) { return size_t(length / kSmoothSte
 // m + 1 - |j| (a tent), m shrinking towards raw's two ends, so that raw's first and last points, where the part reaches
 // them, stay exactly where they are. x, y and z alike. A hi between two of them is put between their means. A point
 // depends only on the route within kSmoothHalf steps of it, so a part cut from a longer route is smoothed as the whole
-// route is, wherever its ends fall. Fewer than two raw points: out is empty. Allocates nothing once out holds
-// smoothPoints(hi - lo) and work 2 kSmoothHalf more.
+// route is, wherever its ends fall: its points are the whole's own where lo is a whole number of steps along raw, and
+// lie within a few centimetres of the whole's line elsewhere. Within kSmoothHalf steps of raw's first point, though, a
+// part that starts between two steps is tapered from the first point of its work (lo's fraction of a step along raw)
+// rather than from raw's first point, some 10 cm off at a corner there. Fewer than two raw points: out is empty.
+// Allocates nothing once out holds smoothPoints(hi - lo) and work 2 kSmoothHalf more.
 inline void smoothLine(const RouteLine& raw, RouteLine& out, std::vector<V3>& work, double lo = 0,
                        double hi = std::numeric_limits<double>::infinity()) {
     lineClear(out);
@@ -260,8 +264,9 @@ inline void keepBehind(const RouteLine& was, const RouteLine& now, V3 car, Route
     for (const V3& p : now.pts) lineAdd(out, p);
 }
 
-// The longest piece of the game's route seen (DESIGN-063): what keepBehind keeps lies within kSmoothHalf steps and one
-// such piece behind the car, and the line the arrows lie on begins no further back than that.
+// The longest piece of the game's route seen in the routes read while the add-on was made: what keepBehind keeps lies
+// within kSmoothHalf steps and one such piece behind the car, and the line the arrows lie on begins no further back
+// than that.
 constexpr float kRoutePieceMost = 28.f;
 constexpr double kLineBehind = kSmoothHalf * double(kSmoothStep) + kRoutePieceMost;
 // The most points of the line the arrows lie on: from kLineBehind behind the car to the longest reach and
@@ -351,12 +356,12 @@ constexpr double kTurnLeast = 0.001;
 // angle grows smoothly as `to` moves on into a turn. The line's direction turns evenly from each piece's own, at the
 // piece's middle, to the next one's, so that the angle has no step where a point passes from one piece to the next (at
 // a smoothed corner one piece turns 5 degrees from the one before, more than the nudge's bend share takes to fall from
-// all to none). 0 when that stretch is shorter than `over`.
+// all to none). 0 when that stretch is shorter than `over`, or not a number (the loop below would never end).
 inline double turnWithin(const RouteLine& l, double from, double to, float over) {
     const size_t n = l.pts.size();
     from = std::max(from, 0.0);
     to = std::min(to, lineLength(l));
-    if (n < 2 || to - from < over) return 0;
+    if (n < 2 || !(to - from >= over)) return 0;
     size_t i = 0, j = 0;  // the pieces whose middles the two points last passed (or the first), found as they move on
     auto piece = [&](size_t k, double& x, double& y) {
         const double len = l.at[k + 1] - l.at[k];
@@ -594,7 +599,9 @@ inline void startDomino(ArrowRun& run) {
 inline double flatDot(V3 a, V3 b) { return double(a.x) * b.x + double(a.y) * b.y; }
 
 // Fading over the kArrowFade before the car's origin comes within nose of the arrow's plane, from the front: the first
-// arrow that shows fully and stays so ends it, as every one after it is further on.
+// arrow that shows fully and stays so ends it, every one after it being taken to be further on. Round a bend that comes
+// back towards the car one may not be: it keeps the step it last showed until the fade reaches it again, which keeps
+// the arrows round a hairpin shown though the car's origin has crossed their planes.
 template <class Props>
 void fadeArrows(std::vector<PlacedArrow>& arrows, V3 car, double nose, Props& props) {
     for (PlacedArrow& a : arrows) {
@@ -889,6 +896,48 @@ ArrowTick stepArrows(ArrowRun& run, const RouteLine& line, const SlideRule& rule
     return r;
 }
 
+// ---- which of the game's routes the arrows follow -----------------------------------------------------------------------
+// The game keeps each route in a slot of its own: slot 0 holds the route to the player's waypoint, slot 1 the route to a
+// mission's objective, and in a race slot 1 holds the race's whole course and slot 2 the way from the car to the next
+// checkpoint. The add-on says which slots hold a route it may follow (one the game plans from the car); of those the
+// arrows follow the waypoint's first, as the player's own choice, then the others from the highest slot down, as the
+// game's own lookup of its top route goes. The game empties a slot for a moment each time it plans that route anew, so
+// the arrows go over to a slot that comes later in that order only once the one they follow has held no route for
+// kSlotFallAfter; one that comes earlier takes over at once.
+constexpr int kRouteSlots = 4;                         // the game's route slots
+constexpr int kSlotOrder[kRouteSlots] = {0, 3, 2, 1};  // the order they are preferred in
+constexpr double kSlotFallAfter = 2.0;                 // seconds
+constexpr float kSlotNear = 50.f;  // a route other than the waypoint's is followed only when its first point lies this
+                                   // near the car (flat, metres): a race's whole course starts at its start line
+
+inline int slotRank(int k) { return k == 0 ? 0 : kRouteSlots - k; }  // a slot's place in kSlotOrder
+
+struct SlotChoice {
+    int followed = -1;  // the slot the arrows follow (-1: none since the start)
+    double held = -1;   // when it last held a route they may follow
+};
+
+// The slot to follow at the time `now`, `usable` holding a bit for each slot (1 << k) that holds a route the arrows may
+// follow: the first of those in kSlotOrder when it comes no later than the one followed, or when that one has held none
+// for kSlotFallAfter; else, and while none is usable, the one followed (slot 0 when none has been yet), which then has no
+// route to follow. A clock lower than the one the followed slot last held a route at counts as it holding one now, so
+// that a clock that starts again lower cannot keep the arrows from another slot for good.
+inline int routeSlot(SlotChoice& c, unsigned usable, double now) {
+    int best = -1;
+    for (int k : kSlotOrder)
+        if (usable >> k & 1u) {
+            best = k;
+            break;
+        }
+    if (best < 0) return std::max(c.followed, 0);
+    if (c.held > now) c.held = now;
+    if (c.followed < 0 || slotRank(best) <= slotRank(c.followed) || now - c.held >= kSlotFallAfter) {
+        c.followed = best;
+        c.held = now;
+    }
+    return c.followed;
+}
+
 // ---- when the arrows are not wanted -------------------------------------------------------------------------------------
 // The rows Only In A Vehicle and Fade When Stopped say when the arrows are not wanted: on foot, or once what they follow
 // has stood still for kIdleAfter. Then the add-on gives every arrow and hint up at once, to fade out over kIdleFade (a calm
@@ -1065,8 +1114,9 @@ struct NearTick {
 // (holdArrows), except at its ends: one beyond either end by more than kArrowOffRoute is given up alone, at once (the
 // stretch moved on, or the line ahead reached it), as is one beside the line ahead, where the arrows are. With no
 // stretch for kRouteSettle every hint is given up. New ones are laid while no far tail waits, kNearPlaceMax a tick and
-// kNearMost in all at most: with none out, at the stretch's point nearest the car; else a spacing before the first and
-// after the last, on the stretch, where they would show and not beside the line ahead; so the list stays in route order.
+// kNearMost in all at most: with none out, first at the stretch's point nearest the car; then, in the same tick too, a
+// spacing before the first and after the last, on the stretch, where they would show and not beside the line ahead; so
+// the list stays in route order.
 template <class Props>
 NearTick stepNear(ArrowRun& run, const RouteLine& stretch, const RouteLine& ahead, double aheadTo, V3 car, float spacing,
                   double now, Props& props) {
@@ -1173,7 +1223,7 @@ inline Ground groundToward(Ground a, Ground b, double share) {
 }
 
 // The game's race chevron, as the route arrows show it. Handed no rotation of its own, it points along the request's x
-// and its thin side is the request's y (12-14). Its size is one number, the Size row's.
+// and its thin side is the request's y. Its size is one number, the Size row's.
 constexpr float kChevronSizeDefault = 2.f;                        // the row's default (the race gives its rows 3)
 constexpr float kChevronSizeLeast = 1.f, kChevronSizeMost = 5.f;  // the row's range
 constexpr float kChevronHalfThick = 0.043f;  // half the chevron's thin side at size 1
@@ -1227,7 +1277,7 @@ inline ChevronPose chevronPose(V3 p, V3 dir, Ground g, float size, float tiltDeg
 // ---- the arrows' colour -------------------------------------------------------------------------------------------------
 // Our chevron kind's colours are 12 colour names of the game's colour table, each in one of three places: the base, the
 // light, and the flash, what a new chevron shows as it is made. A preset is a name for each place; the game looks a name
-// up each time it uses it, so the colours follow its colour-blind settings. Read 12-14 from the table (the colours in
+// up each time it uses it, so the colours follow its colour-blind settings. Read from the game's table (the colours in
 // its variant 0). But for the race's own, a preset's flash has its light's colour (Route's under a second name of it),
 // so that a new chevron lights up in its colour rather than flashing white. One preset may use a name in two places, so
 // what a place held before is known by its place, not by its value.
@@ -1251,7 +1301,7 @@ inline const IconPreset kIconPresets[] = {
 constexpr int kIconPresetCount = int(sizeof kIconPresets / sizeof kIconPresets[0]);
 constexpr int kIconPresetGame = kIconPresetCount - 1;  // Race pink: the names the kind holds as the game made it
 // The place of each of the kind's 12 colour names, in the order the walk collects them (state by state: tracks 5 and 6,
-// key by key, each key's two names): read 12-14, and the same in the race's kind.
+// key by key, each key's two names): as read from the game, and the same in the race's kind.
 constexpr IconPlace kIconNamePlaces[] = {kPlaceLight, kPlaceBase, kPlaceLight, kPlaceBase, kPlaceBase,  kPlaceFlash,
                                          kPlaceLight, kPlaceBase, kPlaceBase,  kPlaceBase, kPlaceLight, kPlaceBase};
 // What 0.6.0 and 0.6.1 put at the flash's place, a near white of the route's tint (233/255/251). A run of theirs that
@@ -1280,8 +1330,9 @@ constexpr int kPulseWave = 10;  // arrows from one wave front to the next: kPuls
 // slower that wave draws away from it; a car that passes an arrow every kPulseStep keeps up with it, and a faster one
 // overtakes it. Matching the car's speed, the clock also runs on by the time that wave takes to cover what the car
 // moved, so the wave draws away from the car, arrow by arrow, as it does from one standing still; each arrow then
-// pulses the more often the faster the car drives. The car's movement is counted flat and whichever way it goes, and as kWaveSpeedMost at most, so that a car
-// the game sets down elsewhere does not send the wave through every arrow at once.
+// pulses the more often the faster the car drives. The car's movement is counted flat and whichever way it goes, and as
+// kWaveSpeedMost at most, so that a car the game sets down elsewhere does not send the wave through every arrow at
+// once.
 constexpr double kWaveSpeedMost = 100.0;  // metres a second
 struct Wave {
     double clock = 0;  // the wave's time

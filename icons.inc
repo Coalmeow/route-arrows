@@ -1,27 +1,25 @@
 // The game's own icons: the race's chevrons, which the route arrows lay on the road. Not a header: route_probe.cpp
-// includes this text inside its namespace, and it uses that file's plog, readMem, readVal, g_base, Sig and
-// kColourMgrRva.
+// includes this text inside its namespace, and it uses that file's plog, readMem, readVal and g_base.
 //
-// What 12-14's reads of the game's code and of the running game found, and 0.5.0's Chevron Test confirmed. A race does
-// not place chevron props: it asks a small icon system inside the game's image for them. The system has 128 slots, six
-// kinds of icon and its own lock, which every one of its functions takes, so the tick may call them. A row's chevron is
-// created, put in the "shown" state and given its size (3); once a second it is put in the "pulse" state, 0.1 s after
-// the one before it, and given its size again. Made by us with no rotation of its own, a chevron points along the
-// request's x with its thin side along its y, so it lies flat when y is up; the call once taken for a colour turns the
-// model instead and is not used. A slot's strength, set by one more function, multiplies two of each part's tracks
-// every frame: it is the fade (seen on screen in 0.6.0). No call sets an icon's colour. Each kind's tracks hold colour
-// names, and the game looks every name up in its colour table each time it uses it; the second single-chevron kind,
-// which the game was not seen to use, has its own 12, shared with no other kind. Pointing those at the names of a
+// What the reads of the game's code and of the running game on 2026-12-14 found, and 0.5.0's Chevron Test confirmed. A
+// race does not place chevron props: it asks a small icon system inside the game's image for them. The system has 128
+// slots, six kinds of icon and its own lock, which every one of its functions takes, so the tick may call them. A row's
+// chevron is created, put in the "shown" state and given its size (3); once a second it is put in the "pulse" state,
+// 0.1 s after the one before it, and given its size again. Made by us with no rotation of its own, a chevron points
+// along the request's x with its thin side along its y, so it lies flat when y is up; the call once taken for a colour
+// turns the model instead and is not used. A slot's strength, set by one more function, multiplies two of each part's
+// tracks every frame: it is the fade (seen on screen in 0.6.0). No call sets an icon's colour. Each kind's tracks hold
+// colour names, and the game looks every name up in its colour table each time it uses it; the second single-chevron
+// kind, which the game was not seen to use, has its own 12, shared with no other kind. Pointing those at the names of a
 // colour preset (probe::kIconPresets; the minimap route's colours unless the Colour row says otherwise) colours our
 // chevrons and leaves the race's own as they are. That kind differs from the race's in one more place, its kick: in the
 // pulse and shown states its first track throws the chevron a quarter of a metre back along the way it points and lets
-// it creep forward again over 0.4 s, which showed as a twitch at every pulse (12-14); the race's kind has 0 there, and
-// so does ours while the route arrows are on.
+// it creep forward again over 0.4 s, which showed as a twitch at every pulse (2026-12-14); the race's kind has 0 there,
+// and so does ours while the route arrows are on.
 //
 // No call moves an icon either, but the game's per-frame update builds every part's place in the world afresh from the
 // slot's own transform (the model's axes and its place, which create copies from the request), so writing those 64
-// bytes moves a chevron on the next frame. 0.6.2 is the first run that does it: the log's "first slide" line shows
-// whether it took.
+// bytes moves a chevron on the next frame. The log's "first slide" line shows whether a move took.
 //
 // A plugin reload (ViceHook's Insert) frees the add-on with no shutdown, at a time when no call into the game may be
 // made: our chevrons are then hidden where they lie (strength 0, written into their slots) and the kind is put back,
@@ -46,6 +44,7 @@ constexpr uintptr_t kIconNumberRva = 0x39F9E60;  // void (int slot, float, int p
 constexpr uintptr_t kIconStateRva = 0x39F4780;   // void (int slot, const IconStates*): copies the list
 constexpr uintptr_t kIconRemoveRva = 0x39F4620;  // void (int slot, bool later, u32 exit state or 0, bool free the slot)
 constexpr uintptr_t kIconFadeRva = 0x39FA040;    // void (int slot, float strength): checks only that slot <= 127
+struct Sig { uintptr_t rva; size_t len; uint8_t bytes[8]; };
 // One instruction inside each, the one that loads the lock's address: it differs from function to function.
 const Sig kIconSigs[5] = {
     {0x39F9786, 7, {0x48, 0x8D, 0x0D, 0x63, 0x70, 0x76, 0x05}},  // create
@@ -89,7 +88,7 @@ constexpr uintptr_t kIconPartStates = 0x48, kIconPartStateCount = 0x50, kIconSta
 constexpr uintptr_t kIconTrack = 0x10, kIconTrackCount = 0x4, kIconTrackKeys = 0x8;
 constexpr uintptr_t kIconKickTrack = 0, kIconColourTracks[2] = {5, 6};
 constexpr uintptr_t kIconKey = 0x18, kIconKeyNameA = 0x10, kIconKeyNameB = 0x14, kIconKeyValue = 0x10;
-// What the walk accepts, well above what 12-14 read (6 kinds; 1 part, 3 states and 2 keys a track at most).
+// What the walk accepts, well above what was read on 2026-12-14 (6 kinds; 1 part, 3 states and 2 keys a track at most).
 constexpr uint16_t kIconKindsMost = 64, kIconStatesMost = 16;
 constexpr uint32_t kIconKeysMost = 8;
 
@@ -97,17 +96,21 @@ constexpr uint32_t kIconKeysMost = 8;
 // value from the game's to ours, and back.
 struct IconSwap { uint32_t game, ours; };
 // The kick: how far the chevron is thrown back along the way it points (the float 0.25, about a quarter of a metre on
-// screen) -> 0, as in the race's kind. 12-14 read 2: one key in the pulse state and one in the shown state.
+// screen) -> 0, as in the race's kind. Two were read on 2026-12-14: one key in the pulse state and one in the shown
+// state.
 constexpr IconSwap kIconKick{0x3E800000, 0x00000000};
-// 12-14 read 12 colour names: the base 7 times, the light 4, the flash once (probe::kIconNamePlaces).
+// 12 colour names were read on 2026-12-14: the base 7 times, the light 4, the flash once (probe::kIconNamePlaces).
 constexpr size_t kIconNameSpots = 12, kIconKickSpots = 2, kIconKindSpots = kIconNameSpots + kIconKickSpots;
 static_assert(std::size(probe::kIconNamePlaces) == kIconNameSpots, "a place for every colour name");
 
+// The game's pointer to its colour manager, whose colour table the game looks every colour name up in each time it uses
+// one. The route arrows only read it, to check that a preset's names are there and to log their colours.
+constexpr uintptr_t kColourMgrRva = 0x74F8AF0;
 // The colour table, through kColourMgrRva: its records +0x28, their count (a word) +0x30, the variant in use +0x50. A
 // record is 0x14 bytes: its name, then its colour in each variant, packed as 0xAABBGGRR.
 constexpr uintptr_t kColourRecords = 0x28, kColourCount = 0x30, kColourVariant = 0x50, kColourRecord = 0x14;
 constexpr uint32_t kColourVariants = 4;
-constexpr uint16_t kColourMost = 4096;  // a count above this makes no sense (12-14: 1010)
+constexpr uint16_t kColourMost = 4096;  // a count above this makes no sense (2026-12-14: 1010)
 
 bool g_iconIn = false;      // one of the game's icon functions is being called, for the next tick to blame after a fault
 bool g_iconBroken = false;  // one faulted: none is called again while the game runs
@@ -140,7 +143,7 @@ bool iconSigsOk() {
     uint8_t found[8];
     for (const Sig& s : kIconSigs)
         if (!readMem(g_base + s.rva, found, s.len) || std::memcmp(found, s.bytes, s.len)) {
-            plog("route arrows: the game's code at +0x%llX is not what was read on 12-14", (unsigned long long)s.rva);
+            plog("route arrows: the game's code at +0x%llX is not the one this was written for", (unsigned long long)s.rva);
             ok = false;
         }
     return ok;
@@ -200,10 +203,10 @@ void iconFade(int slot, float share) {
 }
 
 // ---- moving or hiding a chevron: writes into its slot, not calls --------------------------------------------------------
-// Whether every slot lies in committed memory that takes a write, which iconWrite needs. Asked once per start of
-// the route arrows, not once per move, which would cost the tick. The slots lie in the game image's data, whose pages
-// show as copy-on-write until written (another page of it did under Wine, 12-14) and may then split into regions of each
-// kind, so the walk goes region by region and takes both. Logs why not.
+// Whether every slot lies in committed memory that takes a write, which iconWrite needs. Asked once per start of the
+// route arrows, not once per move, which would cost the tick. The slots lie in the game image's data, whose pages show
+// as copy-on-write until written (another page of it did under Wine, 2026-12-14) and may then split into regions of
+// each kind, so the walk goes region by region and takes both. Logs why not.
 bool checkIconSlots() {
     const uintptr_t lo = g_base + kIconSlotsRva, hi = lo + kIconSlots * kIconSlot;
     for (uintptr_t at = lo; at < hi;) {
@@ -289,7 +292,7 @@ const char* kindDefinition(uint32_t kind, uintptr_t* def) {
 
 // The addresses in one kind that the route arrows change, in every state of its one part: both colour names of every
 // key of the colour tracks (names), and the first value of every key of the kick track (kicks). Returns what is not as
-// 12-14 read it, or null.
+// it was read on 2026-12-14, or null.
 const char* kindSpots(uint32_t kind, std::vector<uintptr_t>* names, std::vector<uintptr_t>* kicks) {
     names->clear();
     kicks->clear();
@@ -367,7 +370,7 @@ bool setChevronKind(const probe::IconPreset* preset) {
         }
     }
     if (why) {
-        plog("route arrows: our chevron kind's colour names and kicks not %s: its data is not what was read on 12-14: %s", what, why);
+        plog("route arrows: our chevron kind's colour names and kicks not %s: its data is not what this was written for: %s", what, why);
         return false;
     }
     if (const char* raceWhy = kindSpots(kIconChevron, &race, &raceKicks)) {
@@ -415,11 +418,11 @@ bool setChevronKind(const probe::IconPreset* preset) {
 // remove. A run that a plugin reload ended left its chevrons in the game's icons, hidden; each reload would leave more,
 // and leave less room for new ones. This is the one call on a slot that iconOurs does not confirm (it knows only this
 // run's chevrons), and it is allowed because a slot's definition is its kind's, as the table of kinds holds it; because
-// the game was not seen to use our kind (12-14: every chevron of a race was of the race's kind), whose data the arrows
-// already treat as theirs; and because remove reads the slot's definition first and does nothing when it is null, so a
-// slot that went free meanwhile is harmless to it. It is the run's first call into the game's icon code, so it needs
-// what a start of the arrows needs first: no call failed, and the signatures as read on 12-14. Each remove is bracketed
-// as every call is, so a fault in the pass latches the icon calls.
+// the game was not seen to use our kind (2026-12-14: every chevron of a race was of the race's kind), whose data the
+// arrows already treat as theirs; and because remove reads the slot's definition first and does nothing when it is
+// null, so a slot that went free meanwhile is harmless to it. It is the run's first call into the game's icon code, so
+// it needs what a start of the arrows needs first: no call failed, and the signatures as read on 2026-12-14. Each
+// remove is bracketed as every call is, so a fault in the pass latches the icon calls.
 void iconSweep() {
     const char* const notLooked = "route arrows: chevrons left by an earlier run not looked for";
     noteIconFault();

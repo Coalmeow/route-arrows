@@ -1,4 +1,4 @@
-// Native unit test for probe_core.h. Prints "ok N checks" and exits 0, or lists the failures and exits 1.
+// Native unit test for probe_core.h. Prints "ok N checks" and exits 0, or lists the first 50 failures and exits 1.
 #include "probe_core.h"
 
 #include <cmath>
@@ -13,8 +13,7 @@ static int g_checks = 0, g_fails = 0;
     do {                                                                   \
         ++g_checks;                                                        \
         if (!(c)) {                                                        \
-            ++g_fails;                                                     \
-            std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); \
+            if (++g_fails <= 50) std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); \
         }                                                                  \
     } while (0)
 
@@ -235,7 +234,7 @@ struct SimProps {
         hid.push_back(p);
     }
     void fade(int p, int step) {
-        CHECK(inUse(p));
+        CHECK(inUse(p) && step >= 0 && step <= probe::kFadeSteps);
         faded.push_back({p, step});
     }
     bool aim(int p, const probe::LinePoint& at) {
@@ -255,6 +254,7 @@ struct SimProps {
     bool move(int p, const probe::LinePoint& at, double share) {
         CHECK(inUse(p) && inSlide[size_t(p)]);  // never before its aim
         CHECK(share > 0 && share <= 1);
+        CHECK(near(std::hypot(double(at.dir.x), double(at.dir.y)), 1.0, 1e-4));  // chevronPose takes a flat unit direction
         if (allStuck || stuck.count(p)) {
             refused.push_back(p);
             return false;
@@ -1265,7 +1265,8 @@ static void checkLanding(double nose) {
 // The time between steps, every arrow starting at once (kSlideAtOnce): in the first step of a run the arrows start to
 // slide but nothing moves, not even an arrow that is all but at its place; a gap of 2 s moves them as kStepMost would,
 // and one frame as one frame, by the slide's own law. A step with no route moves nothing either, and the arrows stay on
-// their way.
+// their way. A leaving arrow a second after it was given up (as after a pause) is hidden at once, never sent a step
+// below 0.
 static void checkTimeStep(double nose) {
     using namespace probe;
     constexpr float spacing = 5.f;
@@ -1302,9 +1303,20 @@ static void checkTimeStep(double nose) {
         CHECK(r.sliding == int(g.arrows.size()) && p.moved.size() == g.arrows.size());
         for (const PlacedArrow& a : g.arrows) CHECK(near(project(line, a.pos).off, left, 2e-3));
     }
+    {  // a tick a second after an arrow was given up (as after a pause): hidden at once, never sent a step below 0
+        SimProps q;
+        q.used.assign(1, 1);
+        ArrowRun late;
+        PlacedArrow a{};
+        a.prop = 0;
+        a.step = kFadeSteps;
+        giveUp(late, a, 0.0);
+        CHECK(fadeLeaving(late, 1.0, [](const PlacedArrow&) { return kFadeSteps; }, q) == 1 && late.leaving.empty() &&
+              q.wasHidden(0) && q.faded.empty());
+    }
 }
 
-// ---- the domino and the aim (DESIGN-072 3.2, 3.9) ----
+// ---- the domino and the aim ----
 // After a step: no arrow was given up, and each arrow's slide ends with the move of share 1: one that no longer slides
 // has the whole way of its last slide done (or never moved), one that still slides in a slide it was aimed for has not.
 static void checkSlideEnds(const probe::ArrowRun& run, const SimProps& props, const probe::ArrowTick& r) {
@@ -1557,7 +1569,8 @@ static void checkAimBudget(float spacing, double nose) {
 
 // Aiming again, every arrow starting at once, the car standing. A slide to a place that stays is aimed once. One to a
 // place that moves on 2 m while it slides is aimed again whenever its place has moved more than kAimAgain from where
-// it was aimed, at once and not sooner. With no aim for a sixth of a second in mid-slide, every arrow slides on.
+// it was aimed, at once and not sooner. With no aim for a second in mid-slide, every arrow slides on, only as far as
+// where it was aimed, and goes on sliding there until aims come again.
 static void checkAimAgain(float spacing, double nose) {
     using namespace probe;
     const double y = 50;
@@ -1571,7 +1584,7 @@ static void checkAimAgain(float spacing, double nose) {
         float side = 3.5f;
         for (int k = 0; k < 360; ++k) {
             if (part == 1 && k < 30) side = 3.5f + 2.f * float(k + 1) / 30.f;  // 2 m in half a second
-            if (part == 2) props.aimBudget = k >= 5 && k < 15 ? 0 : -1;
+            if (part == 2) props.aimBudget = k >= 5 && k < 65 ? 0 : -1;
             if (part == 2 && k == 5) side = 4.5f;
             readBehind(straightRoute(side), y, line);
             const std::vector<PlacedArrow> before = run.arrows;
@@ -1582,6 +1595,8 @@ static void checkAimAgain(float spacing, double nose) {
                 const LinePoint q = pointAlong(line, project(line, a.pos).along);
                 if (part == 1 && a.sliding) CHECK(std::hypot(q.pos.x - a.aimed.pos.x, q.pos.y - a.aimed.pos.y) <= kAimAgain);
                 if (part == 2 && k >= 5 && k < 15) CHECK(props.wasMoved(a.prop) && a.sliding);  // on, unaimed
+                // Refused: on only to where it was aimed, and still sliding there.
+                if (part == 2 && k >= 5 && k < 65) CHECK(a.pos.x <= kO.x + 3.5f + 1e-3f && a.sliding);
             }
         }
         for (const PlacedArrow& a : run.arrows) {
@@ -1760,14 +1775,15 @@ static std::vector<probe::V3> turnsRoute() {
 // smoothLine. A straight comes back as it was: every point on it, its height too, 1 m apart but for the last
 // kSmoothHalf steps (where the route's last point, nearer than a step, weighs more), the same length within a
 // millimetre. A 90 degree corner, wherever it falls between the 1 m points: no point further than 2 m from the route,
-// the pieces turning one way only and by 12.7 degrees at most from one to the next (the brief's 12 does not hold: 12.68
-// with the corner on a point; the tests' points are floats some 4 km out, which add a few hundredths), and 10 m before
-// and after the corner the route itself; with the corner on a point it is cut by 1.48 m (2.1 m from the corner point).
-// A single 45 degree step: turned over 16 m, cut by 1.05 m. Two 45 degree steps 10 m apart: one sweep, every piece from
-// the first that turns to the last turning the same way. A bend of 100 m radius: cut by 8 cm. z is smoothed with x and
-// y. The two ends are exact for every line; whole is carried. Fewer than two points: nothing; shorter than a step: the
-// two points. A part between whole metres along the route is the whole route's smoothed points there, exactly, and one
-// between any two places lies within 5 cm of it.
+// the pieces turning one way only and by 12.7 degrees at most from one to the next (12.68 with the corner on a point;
+// the tests' points are floats some 4 km out, which add a few hundredths), and 10 m before and after the corner the
+// route itself; with the corner on a point it is cut by 1.48 m (2.1 m from the corner point). A single 45 degree step:
+// turned over 16 m, cut by 1.05 m. Two 45 degree steps 10 m apart: one sweep, every piece from the first that turns to
+// the last turning the same way. A bend of 100 m radius: cut by 8 cm. z is smoothed with x and y. The two ends are
+// exact for every line; whole is carried. Fewer than two points: nothing; shorter than a step: the two points. A part
+// between whole metres along the route is the whole route's smoothed points there, exactly, and one between any two
+// places lies within 5 cm of it. A part ending between two steps ends exactly at hi, and a part's work holds no more
+// than smoothPoints of its length and 2 kSmoothHalf.
 static void checkSmooth() {
     using namespace probe;
     RouteLine out{};
@@ -1879,11 +1895,17 @@ static void checkSmooth() {
     smoothLine(raw, out, work, 23.4, 63.3);
     CHECK(out.pts.size() == smoothPoints(63.3 - 23.4) && !out.whole && near(project(whole, out.pts[0]).along, 23.4, 1e-3));
     for (const V3& q : out.pts) CHECK(project(whole, q).off <= 0.05);
+    smoothLine(lineThrough(straightRoute(0.f)), out, work, 0.0, 63.3);
+    CHECK(near(out.pts.back().y, kO.y + 63.3, 1e-3));
+    smoothLine(lineThrough(straightRoute(0.f)), out, work, 100.0, 140.0);
+    CHECK(work.size() <= smoothPoints(40.0) + 2 * size_t(kSmoothHalf));
 }
 
 // keepBehind, along the straight route, a point every 10 m: what the game trimmed is kept back to the last point 8 m or
-// more behind the car; nothing when the route was laid again or turned round, or when there was no line before; at most
-// kArrowReadMax points.
+// more behind the car; nothing when the route was laid again or turned round, or when there was no line before; with
+// this tick's route empty or a single point, only that; at most kArrowReadMax points. lineAhead with the car 30 m past
+// the route's end makes its last kLineBehind, and with the car 30 m before its start, reach and kArrowReadBeyond from
+// its first point.
 static void checkKeepBehind() {
     using namespace probe;
     const std::vector<V3> pts = straightRoute(0.f);
@@ -1917,11 +1939,24 @@ static void checkKeepBehind() {
     CHECK(equal(out, now));
     keepBehind(RouteLine{}, from(2, 21), {kO.x, kO.y + 12.f, kO.z}, out);
     CHECK(equal(out, from(2, 21)));
+    keepBehind(was, RouteLine{}, {kO.x, kO.y + 12.f, kO.z}, out);
+    CHECK(out.pts.empty());
+    keepBehind(was, lineThrough({pts[2]}, false), {kO.x, kO.y + 12.f, kO.z}, out);
+    CHECK(out.pts.size() == 1 && same(out.pts[0], pts[2]));
     std::vector<V3> dense;
     for (int k = 0; k < 400; ++k) dense.push_back({kO.x, kO.y + 0.1f * float(k), kO.z});
     const RouteLine all = lineThrough(dense, false);
     keepBehind(all, lineThrough(std::vector<V3>(dense.begin() + 300, dense.end()), false), kO, out);
     CHECK(out.pts.size() == size_t(kArrowReadMax) + 100 && same(out.pts[0], dense[300 - kArrowReadMax]));
+    {
+        RouteLine kept{}, ahead{};
+        std::vector<V3> work;
+        const RouteLine now = lineThrough(pts, false);
+        lineAhead(RouteLine{}, now, {kO.x, kO.y + 430.f, kO.z}, 200.f, kept, ahead, work);
+        CHECK(near(lineLength(ahead), kLineBehind, 1e-2));
+        lineAhead(RouteLine{}, now, {kO.x, kO.y - 30.f, kO.z}, 200.f, kept, ahead, work);
+        CHECK(near(lineLength(ahead), 200.0 + kArrowReadBeyond, 1e-2));
+    }
 }
 
 // The smoothed line's steadiness: the turns route with its head cut 0.37 m further each time, 200 times, from 70 m on
@@ -2005,7 +2040,7 @@ static void checkSmoothDrive(float spacing, double nose) {
     CHECK(placed == passed + int(run.arrows.size()) && passed > int((lineLength(steady) - 40.0) / spacing));
 }
 
-// ---- Nudge Me Over (DESIGN-073 3.3) ----
+// ---- Nudge Me Over ----
 // A bend to the left of `radius` metres from kO, heading north there, a point every `step` radians, over `turn` radians.
 static std::vector<probe::V3> leftBend(double radius, double step, double turn) {
     std::vector<probe::V3> v;
@@ -2015,7 +2050,8 @@ static std::vector<probe::V3> leftBend(double radius, double step, double turn) 
 }
 
 // sideOf: left (positive) and right of a straight line, before its first point and beyond its last (to the end segment
-// extended), and of a bend of 100 m radius, where its left is towards the bend's middle.
+// extended), and of a bend of 100 m radius, where its left is towards the bend's middle. At a corner's outside, the
+// distance from the corner itself.
 static void checkSideOf() {
     using namespace probe;
     const RouteLine straight = lineThrough(straightRoute(0.f));
@@ -2040,14 +2076,17 @@ static void checkSideOf() {
         const V3 p{float(from.x + s * ux - 3.0 * uy), float(from.y + s * uy + 3.0 * ux), kO.z};
         CHECK(near(sideOf(bend, p, &along, nullptr), 3.0, 1e-3) && near(along, last ? lineLength(bend) + 20.0 : -20.0, 1e-3));
     }
+    const RouteLine ell = lineThrough({kO, V3{kO.x + 10, kO.y, kO.z}, V3{kO.x + 10, kO.y + 10, kO.z}});
+    CHECK(near(sideOf(ell, V3{kO.x + 12, kO.y - 2, kO.z}, nullptr, nullptr), -std::hypot(2.0, 2.0), 1e-3));
 }
 
 // turnWithin: nothing on a straight; 5.7 degrees over 10 m on a bend of 100 m radius (a point every metre, taken at the
 // middles of its pieces, where the direction is the piece's own); well over kNudgeBend at a junction corner of the
 // smoothed kind, and nothing over the stretch before the smoothing reaches it; nothing over a stretch shorter than
-// `over`; as the stretch's end moves on into the corner, never stepping (by more than kTurnStepMost a centimetre, the
-// corner turning 11.25 degrees a metre at its steepest), and growing, never falling, until it is three times kNudgeBend
-// (beyond, the largest angle lies between the points taken every kSmoothStep, and may fall back a little).
+// `over`, counted within the line where it reaches before the line's start or beyond its end; as the stretch's end
+// moves on into the corner, never stepping (by more than kTurnStepMost a centimetre, the corner turning 11.25 degrees a
+// metre at its steepest), and growing, never falling, until it is three times kNudgeBend (beyond, the largest angle
+// lies between the points taken every kSmoothStep, and may fall back a little).
 constexpr double kTurnStepMost = 0.2;
 static void checkTurnWithin() {
     using namespace probe;
@@ -2067,6 +2106,7 @@ static void checkTurnWithin() {
         was = now;
     }
     CHECK(was > 45.0);
+    CHECK(turnWithin(bend, -5.0, 8.0, kNudgeBendOver) == 0 && turnWithin(bend, lineLength(bend) - 5.0, lineLength(bend) + 10.0, kNudgeBendOver) == 0);
 }
 
 // A straight road north for the nudge watch's tests, a point every 10 m from 100 m behind kO, `routeLeft` metres to the
@@ -2094,9 +2134,10 @@ static probe::Nudge nudged(probe::NudgeWatch& w, const probe::RouteLine& route, 
 // nudgeStep. A new watch, whatever it held: no nudge, no jump, the watch taking the car, the time and the side; a route
 // of fewer than two points: none, and the watch untouched. The amount: the car at 20 m/s along a straight route, held
 // 0.5, 1, 1.005, 2, 4, 6, 7, 8 and 10 m to its left: off 0, 0, 0, 1, 3, 5, 2.5, 0 and 0 from the second tick on (each 0
-// exact: under kNudgeLeast is none), and the same to the right, negative. The car moving from the route to 10 m aside at 1 m/s sideways, either way: off never steps by
-// more than 2.6 times the car's own sideways step (2.5 is the amount's steepest, where it falls away). The stretch: at
-// 0, 20 and 40 m/s, full is kNudgeFull and back lies 15, 30 and 40 m beyond it.
+// exact: under kNudgeLeast is none), and the same to the right, negative. The car moving from the route to 10 m aside
+// at 1 m/s sideways, either way: off never steps by more than 2.6 times the car's own sideways step (2.5 is the
+// amount's steepest, where it falls away). The stretch: at 0, 20 and 40 m/s, full is kNudgeFull and back lies 15, 30
+// and 40 m beyond it. The car's speed: smoothed over kNudgeSpeedTau, each tick's kNudgeTickSpeedMost at most.
 static void checkNudgeStep() {
     using namespace probe;
     const RouteLine road = northRoad(0);
@@ -2140,6 +2181,17 @@ static void checkNudgeStep() {
         for (int k = 0; k * kTick <= 5.0; ++k) n = nudged(w, road, carLeft(speeds[i] * k * kTick, 3.0), k * kTick);
         CHECK(n.full == kNudgeFull && near(n.back - n.full, leads[i], 0.01));
     }
+    {
+        const RouteLine r = lineThrough(straightRoute(0.f));
+        NudgeWatch w;
+        nudgeStep(w, r, carNorth(10), 0.0);
+        nudgeStep(w, r, carNorth(13), 0.5);
+        CHECK(near(w.speed, 6.0 * (1.0 - std::exp(-1.0)), 1e-6));
+        w = NudgeWatch{};
+        nudgeStep(w, r, carNorth(10), 0.0);
+        nudgeStep(w, r, carNorth(2010), 0.1);
+        CHECK(near(w.speed, kNudgeTickSpeedMost * (1.0 - std::exp(-0.1 / kNudgeSpeedTau)), 1e-6));
+    }
 }
 
 // nudgeStep, the car's direction. Crossing the route square at 10 m/s, from 20 m to its left to 20 m to its right: no
@@ -2147,9 +2199,9 @@ static void checkNudgeStep() {
 // tick) on. At 10 m/s from 6 m to the route's left towards it, at 10 degrees to it: the whole nudge; at 22.5 degrees:
 // 0.58 of it ((cos 22.5 degrees - kNudgeAlongNone) / (kNudgeAlongFull - kNudgeAlongNone)). Reversing along it 3 m to its
 // left at 3 m/s for 2 s, then standing for 2: none once it moves, and still none standing (the share it last left is
-// kept). Standing 3 m to its left from the start: the whole nudge, from the second tick on
-// (nothing says the car does not drive along the route). Driving along it 3 m to its left at 20 m/s, stopping over 2 s
-// and standing for 5: the whole nudge throughout, also through the tick it stops in.
+// kept). Standing 3 m to its left from the start: the whole nudge, from the second tick on (nothing says the car does
+// not drive along the route). Driving along it 3 m to its left at 20 m/s, stopping over 2 s and standing for 5: the
+// whole nudge throughout, also through the tick it stops in.
 static void checkNudgeAlong() {
     using namespace probe;
     const RouteLine road = northRoad(0);
@@ -2270,7 +2322,9 @@ static void checkNudgeBend() {
 // a centimetre, every point beyond back is the route's own, and between them each lies the share w of off from the
 // route's, to its side, w never rising with the distance ahead; each piece points within 27 degrees of the route's on
 // the straight (the most is atan(1.5 * 5 / 15), 26.6) and within kSlideTurn on the bend; whole is carried. With the car
-// beyond the line's last point, or a line shorter than full, the whole line lies off. No allocation once sized.
+// beyond the line's last point, or a line shorter than full, the whole line lies off. No allocation once sized. A route
+// that turns straight back, so that a point's two neighbours are one place: every point finite. Points a metre apart,
+// off 2 m, full 8 m and back 23 m: the point 12 m ahead lies 2 m times 1 - u²(3 - 2u) aside, u being 4 / 15.
 static void checkNudgeLine() {
     using namespace probe;
     std::vector<V3> work;
@@ -2312,6 +2366,20 @@ static void checkNudgeLine() {
     const RouteLine shortLine = lineThrough({kO, {kO.x, kO.y + 5.f, kO.z}});
     nudgeLine(shortLine, 0, Nudge{4, kNudgeFull, back, 0}, out);
     CHECK(out.pts.size() == 2 && near(out.pts[0].x, kO.x - 4.0, 1e-3) && near(out.pts[1].x, kO.x - 4.0, 1e-3) && out.whole);
+    {
+        RouteLine o{};
+        nudgeLine(lineThrough({kO, V3{kO.x + 5, kO.y, kO.z}, kO}), 0.0, Nudge{1.0, kNudgeFull, double(kNudgeFull) + 15.0, 0.0}, o);
+        CHECK(o.pts.size() == 3);
+        for (const V3& p : o.pts) CHECK(std::isfinite(p.x) && std::isfinite(p.y));
+    }
+    {
+        std::vector<V3> dense;
+        for (int k = 0; k <= 40; ++k) dense.push_back({kO.x, kO.y + float(k), kO.z});
+        RouteLine o{};
+        nudgeLine(lineThrough(dense), 0.0, Nudge{2.0, 8.0, 23.0, 0.0}, o);
+        const double u = 4.0 / 15.0, w = 1.0 - u * u * (3.0 - 2.0 * u);
+        CHECK(o.pts.size() == dense.size() && near(o.pts[12].x, kO.x - 2.0 * w, 1e-3));
+    }
 }
 
 // The add-on's tick with Nudge Me Over, as route_probe.cpp makes it at the reach given: the line ahead from the game's
@@ -2522,12 +2590,15 @@ static probe::NearTick nearTick(probe::ArrowRun& run, const probe::RouteLine& st
 // (with `from` short of them, they are what it finds). The way back 100 m off: none. `from` inside what would be the
 // stretch: its first point is exactly the route's point at from, and start is from. With points 1 m apart, it stops at
 // kNearPoints, its point nearest the car in the middle.
-// Repeated points change nothing; fewer than two points give none.
+// Repeated points change nothing; fewer than two points give none. besideAhead, with the stretch it looks at reaching
+// beyond both ends of the line ahead: beside the line itself, and not beyond either end. nearStep 70 m from the car,
+// halfway from kNearIn to kNearOut: 4, a quarter of kFadeSteps rounded up.
 static void checkNearLine() {
     using namespace probe;
     const int fullest = nearStep(0.0);
     CHECK(fullest == int(std::ceil(kNearDim * kFadeSteps)) && nearStep(kNearIn) == fullest && nearStep(-5.0) == fullest);
     CHECK(nearStep(kNearOut) == 0 && nearStep(kNearOut + 30.0) == 0 && nearStep(kNearOut - 1e-6) == 1);
+    CHECK(nearStep(70.0) == 4);
     for (double d = 0; d < 100; d += 0.05) CHECK(nearStep(d + 0.05) <= nearStep(d) && nearStep(d) - nearStep(d + 0.05) <= 1);
     CHECK(fadeShare(fullest) <= kNearDim + 1.0 / kFadeSteps);
 
@@ -2597,6 +2668,9 @@ static void checkNearLine() {
     const std::vector<V3> two = {kO, {kO.x, kO.y + 100.f, kO.z}};
     CHECK(!nearStretch(two, two[1], 99.98, s) && s.pts.empty());  // the point at from, and the last within 5 cm of it
     CHECK(nearStretch(two, two[1], 99.5, s) && s.pts.size() == 2 && near(s.pts[0].y, kO.y + 99.5, 1e-3));
+    const RouteLine l = lineThrough({kO, V3{kO.x, kO.y + 100, kO.z}});
+    CHECK(besideAhead(l, -10, 200, V3{kO.x + 1, kO.y + 50, kO.z}) && !besideAhead(l, -10, 200, V3{kO.x + 1, kO.y + 102, kO.z}) &&
+          !besideAhead(l, -10, 200, V3{kO.x + 1, kO.y - 2, kO.z}));
 }
 
 // Where the hints' part of the route begins (nearFrom): where the arrows end, and never nearer than kNearOut. At the least
@@ -2727,13 +2801,19 @@ static void checkNearGone(float spacing) {
 
 // The stretch 3.5 m nearer the car, which stands: the hints slide, as arrows do. None is hidden or given up; each moves
 // in every step, nearer its place each time, until it lies exactly on the new stretch, all within 0.6 s, in their order
-// and `gap` apart; nothing else moves, and anything laid meanwhile is laid on the new stretch.
+// and `gap` apart; nothing else moves, and anything laid meanwhile is laid on the new stretch (the last hint is taken
+// away first, so that one is).
 static void checkNearSlide(float spacing) {
     using namespace probe;
     NearStart n;
     startNear(n, spacing, 25.f);
     RouteLine ahead{}, nearer{};
     lookAhead(uRoute(21.5f), n.first, n.car, ahead, &nearer);
+    // The last hint taken away first, so that its place is free and a hint is laid there during the slide.
+    n.props.nextStep();
+    n.props.hide(n.run.arrows.back().prop);
+    n.run.arrows.pop_back();
+    int laid = 0;
     std::map<int, double> onWay;
     for (const PlacedArrow& a : n.run.arrows) onWay[a.prop] = 1e9;
     for (int k = 1; k <= 60; ++k) {
@@ -2741,7 +2821,10 @@ static void checkNearSlide(float spacing) {
         checkHandles(n.run, n.props);
         CHECK(r.gaveUp == 0 && r.hidden == 0 && n.props.hid.empty() && n.run.leaving.empty() && n.run.farSince < 0);
         for (const auto& m : n.props.moved) CHECK(onWay.count(m.first) == 1);
-        for (int p : n.props.placed) CHECK(project(nearer, n.props.laid[size_t(p)]).off < 1e-3);
+        for (int p : n.props.placed) {
+            CHECK(project(nearer, n.props.laid[size_t(p)]).off < 1e-3);
+            ++laid;
+        }
         for (auto it = onWay.begin(); it != onWay.end();) {
             const PlacedArrow* a = byProp(n.run.arrows, it->first);
             CHECK(a != nullptr && n.props.wasMoved(it->first));
@@ -2763,7 +2846,7 @@ static void checkNearSlide(float spacing) {
         for (size_t j = 1; j < n.run.arrows.size(); ++j)
             CHECK(near(project(nearer, n.run.arrows[j].pos).along - project(nearer, n.run.arrows[j - 1].pos).along, n.gap, 1e-2));
     }
-    CHECK(onWay.empty());
+    CHECK(onWay.empty() && laid > 0);
 }
 
 // The stretch 9 m nearer the car, which stands: too far to slide. Not a call for kRouteSettle; then every hint is given
@@ -3213,6 +3296,57 @@ static void checkIdle() {
     }
 }
 
+// routeSlot, a step every kTick from the clock's 0, `usable` a bit for each slot (1 << k). kSlotOrder is the order of
+// slotRank. From a fresh choice: nothing usable gives slot 0; the first usable slot in kSlotOrder is followed at once
+// (slot 1 alone, slot 2 alone, slots 1 and 2, slots 1 to 3, and slot 0 with the others). Then, from slot 0 followed
+// while it holds a route, slot 1's held or not: slot 0's lost with slot 1's held: slot 0 until kSlotFallAfter has passed
+// since the last step slot 0 held one, slot 1 from then on. Slot 2's (a race's way to its checkpoint) beside slot 1's
+// (its whole course): slot 2 at once. Nothing usable for a step: slot 2 still, and again the step after. Slot 2's gone
+// for less than kSlotFallAfter, slot 1's held: slot 2 throughout. Slot 2's gone for good: slot 2 until kSlotFallAfter,
+// then slot 1. Slot 0's back: slot 0 at once. A clock that starts again lower, slot 0 holding none: slot 0 for
+// kSlotFallAfter from the lower clock's first step, then slot 1.
+static void checkRouteSlot() {
+    using namespace probe;
+    auto at = [](int k) { return k * kTick; };
+    for (int i = 0; i < kRouteSlots; ++i) CHECK(slotRank(kSlotOrder[i]) == i);
+    const struct { unsigned usable; int slot; } fresh[] = {{0u, 0}, {2u, 1}, {4u, 2}, {6u, 2}, {14u, 3}, {7u, 0}, {15u, 0}};
+    for (const auto& f : fresh) {
+        SlotChoice c;
+        for (int k = 0; k < 10; ++k) CHECK(routeSlot(c, f.usable, at(k)) == f.slot);
+    }
+    SlotChoice c;
+    int k = 0;
+    // From followed slot `from` on, `usable` every step until `to` is followed: it must be `from` until kSlotFallAfter
+    // after `lost` (the last step `from` held a route), `to` from then on, and the first step of `to` within a tick of it.
+    auto fall = [&](int from, unsigned usable, int to) {
+        const double lost = at(k - 1);
+        int fellAt = -1;
+        for (; at(k) < lost + kSlotFallAfter + 1.0; ++k) {
+            const int s = routeSlot(c, usable, at(k));
+            CHECK(s == (at(k) - lost >= kSlotFallAfter ? to : from));
+            if (s == to && fellAt < 0) fellAt = k;
+        }
+        CHECK(fellAt > 0 && at(fellAt) >= lost + kSlotFallAfter && at(fellAt) < lost + kSlotFallAfter + kTick);
+    };
+    for (; k < 60; ++k) CHECK(routeSlot(c, k % 2 == 0 ? 3u : 1u, at(k)) == 0);
+    fall(0, 2u, 1);
+    CHECK(routeSlot(c, 6u, at(k++)) == 2);
+    CHECK(routeSlot(c, 0u, at(k++)) == 2);
+    CHECK(routeSlot(c, 4u, at(k++)) == 2);
+    for (const int gap = k + int(kSlotFallAfter / kTick) - 2; k < gap; ++k) CHECK(routeSlot(c, 2u, at(k)) == 2);
+    CHECK(routeSlot(c, 6u, at(k++)) == 2);
+    fall(2, 2u, 1);
+    CHECK(routeSlot(c, 3u, at(k++)) == 0);
+    CHECK(routeSlot(c, 1u, at(k) + 50.0) == 0);
+    int backAt = -1;
+    for (k = 0; at(k) < kSlotFallAfter + 1.0; ++k) {
+        const int s = routeSlot(c, 2u, at(k));
+        CHECK(s == (at(k) >= kSlotFallAfter ? 1 : 0));
+        if (s == 1 && backAt < 0) backAt = k;
+    }
+    CHECK(backAt > 0 && at(backAt) >= kSlotFallAfter && at(backAt) < kSlotFallAfter + kTick);
+}
+
 // Not wanted (on foot, or stopped), the car standing on uRoute's way out with arrows and hints out: as the add-on does,
 // both runs are given up at once over kIdleFade (no kRouteSettle wait) and stepped with no line and no stretch. Every
 // arrow and hint fades out a step at a time at most (checkLeaving) and is hidden kIdleFade after; nothing is placed,
@@ -3257,10 +3391,10 @@ static void checkNotWanted(float spacing) {
 }
 
 // ---- the arrows' colour ----
-// The presets: Route first, the game's own (as 12-14 read the race's kind) last; each has a label and a non-zero name for
-// every place, known there. The kind's twelve places, in the order 12-14 read them (7 base, 4 light, 1 flash): light
-// base light base base flash light base base base light base. 0.6.0's and 0.6.1's flash is known at the flash's place
-// only; the race's light at a base place, its base at a light place, 0 and a name no preset has, nowhere.
+// The presets: Route first, the game's own (as read from the race's kind) last; each has a label and a non-zero name
+// for every place, known there. The kind's twelve places, in the order they were read from the game (7 base, 4 light, 1
+// flash): light base light base base flash light base base base light base. 0.6.0's and 0.6.1's flash is known at the
+// flash's place only; the race's light at a base place, its base at a light place, 0 and a name no preset has, nowhere.
 static void checkPresets() {
     using namespace probe;
     CHECK(kIconPresetCount == 10 && !std::strcmp(kIconPresets[0].label, "Route") && !std::strcmp(kIconPresets[kIconPresetGame].label, "Race pink"));
@@ -3284,11 +3418,9 @@ int main() {
     // Route arrows: the line, the fade and the chevron's pose at the least, the default and the largest size, then the
     // drives with chevrons that come at once and ones that come slowly, at the least and the default reach, the
     // turn-off ahead and the route's end, the Distance row at its most, the ways the route moves or goes, the domino,
-    // Calm, the tidy rule, the aims and
-    // the arrows held closely,
-    // at each of kSpacings, each with the arrows going at the car's origin (nose 0) and at the nose the add-on takes when
-    // the game gives no box; then the nose itself, also the longest car's, at those sizes; landing on another, and the
-    // time between steps.
+    // Calm, the tidy rule, the aims and the arrows held closely, at each of kSpacings, each with the arrows going at
+    // the car's origin (nose 0) and at the nose the add-on takes when the game gives no box; then the nose itself, also
+    // the longest car's, at those sizes; landing on another, and the time between steps.
     checkLine();
     // The chevron's pose (rise along, rise to the right) at each tilt: level; sloping along; across; both; each clamped,
     // alone and together.
@@ -3392,6 +3524,9 @@ int main() {
         for (double spacing : {3.0, 5.0, 8.0, 10.0}) checkWaveClock(speed, spacing);
     checkWaveEdges();
 
+    // Which of the game's routes the arrows follow: the waypoint's, a mission's or a race's.
+    checkRouteSlot();
+
     // When the arrows are not wanted: the watch for standing still, then the arrows and hints given up and laid again
     // at each of kSpacings. Then the colour presets.
     checkIdle();
@@ -3399,7 +3534,7 @@ int main() {
     checkPresets();
 
     if (g_fails) {
-        std::printf("FAILED %d of %d checks\n", g_fails, g_checks);
+        std::printf("FAILED %d of %d checks%s\n", g_fails, g_checks, g_fails > 50 ? " (the first 50 listed)" : "");
         return 1;
     }
     std::printf("ok %d checks\n", g_checks);

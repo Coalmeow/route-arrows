@@ -1,0 +1,90 @@
+Route Arrows: third-party notices
+
+Route Arrows is MIT-licensed (see LICENSE). This file lists the third-party material that the built
+RouteArrows.asi contains or was made with, and reproduces each licence notice that its licence asks
+to be kept with copies.
+
+
+1. Kerosene's add-on header
+
+RouteArrows.asi is built with include/kerosene_addon.h, the add-on header of Kerosene
+(https://github.com/ACDevkit/Kerosene), which is under the MIT License:
+
+    MIT License
+
+    Copyright (c) 2026 ACDevkit and the Kerosene contributors (https://github.com/ACDevkit/Kerosene, https://kerosene.gg)
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+
+2. The ViceHook SDK
+
+RouteArrows.asi is built with the ViceHook SDK that ships with Kerosene in its sdk/vicehook folder:
+the headers nativecaller.h, main.h and types.h (from sdk/vicehook/inc), and the import library made
+from ViceHook.def, through which it calls ViceHook.dll. It contains no other ViceHook code, and
+ViceHook.dll is not part of this download. The SDK is under the MIT License:
+
+    MIT License
+
+    Copyright (c) 2026 Ethan Aldrich
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+ViceHook's generated natives.h, which is under CC BY 4.0 (see 3), is not used.
+
+
+3. The ids and names of the game's native functions
+
+route_probe.cpp carries the ids and names of the eight native functions of the game that it calls,
+and no others: PLAYER_PED_ID, IS_PED_IN_ANY_VEHICLE, GET_VEHICLE_PED_IS_USING, GET_ENTITY_COORDS,
+GET_FRAME_TIME, GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD, GET_ENTITY_MODEL and GET_MODEL_DIMENSIONS.
+They are as given in the GTA VI NativeDB from ScriptHook VI
+(https://github.com/modpapi/scripthook-vi; nativedb/db/1794606036/native_table_full.json, commit
+505c54a), which is licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). They
+are taken unchanged, and nothing else of the database is used. That licence covers only the rights
+its contributors hold in the database, and grants nothing over GTA VI or other Rockstar Games or
+Take-Two material or trademarks.
+
+
+4. The Microsoft C/C++ runtime
+
+RouteArrows.asi is linked with /MT, so parts of Microsoft's C and C++ runtime library are linked
+into it.
+
+
+The game
+
+Route Arrows contains no game code, data or assets. GTA VI is a trademark of Take-Two Interactive.
+This project is not affiliated with Rockstar Games, Take-Two, or the Kerosene and ViceHook projects.
