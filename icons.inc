@@ -21,7 +21,7 @@
 // slot's own transform (the model's axes and its place, which create copies from the request), so writing those 64
 // bytes moves a chevron on the next frame. The log's "first slide" line shows whether a move took.
 //
-// A plugin reload (ViceHook's Insert) frees the add-on with no shutdown, at a time when no call into the game may be
+// A plugin reload (ViceHook's Insert) frees the plugin with no shutdown, at a time when no call into the game may be
 // made: our chevrons are then hidden where they lie (strength 0, written into their slots) and the kind is put back,
 // and the next run's first tick takes away every icon of our kind before it makes any (iconSweep).
 
@@ -414,7 +414,7 @@ bool setChevronKind(const probe::IconPreset* preset) {
 }
 
 // ---- what an earlier run left -------------------------------------------------------------------------------------------
-// Once per run of the add-on, before anything of ours exists, every icon of our kind goes, through the arrows' own
+// Once per run of the plugin, before anything of ours exists, every icon of our kind goes, through the arrows' own
 // remove. A run that a plugin reload ended left its chevrons in the game's icons, hidden; each reload would leave more,
 // and leave less room for new ones. This is the one call on a slot that iconOurs does not confirm (it knows only this
 // run's chevrons), and it is allowed because a slot's definition is its kind's, as the table of kinds holds it; because

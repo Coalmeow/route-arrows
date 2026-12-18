@@ -1,12 +1,17 @@
-// Native unit test for probe_core.h. Prints "ok N checks" and exits 0, or lists the first 50 failures and exits 1.
+// Native unit test for probe_core.h and solo_core.h. Prints "ok N checks" and exits 0, or lists the first 50 failures and exits 1.
 #include "probe_core.h"
+#include "solo_core.h"
 
+#include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <map>
 #include <set>
+#include <string>
 #include <utility>
+#include <vector>
 
 static int g_checks = 0, g_fails = 0;
 #define CHECK(c)                                                           \
@@ -39,7 +44,7 @@ static int mostAt(float reach, float spacing) { return int(std::ceil(reach / spa
 // The spacings the tests drive at: the Spacing row's least, its default, one more and its most.
 const float kSpacings[] = {float(probe::kArrowSpacingLeast), 5.f, 8.f, float(probe::kArrowSpacingMost)};
 
-// The nose the add-on hands stepArrows when the game gives no usable box, at the Size row's default: the default front,
+// The nose the plugin hands stepArrows when the game gives no usable box, at the Size row's default: the default front,
 // and half the chevron's length.
 const double kNose = probe::goneAt(probe::kNoseDefault, probe::kChevronSizeDefault);
 
@@ -210,7 +215,7 @@ static void checkLine() {
 // The props object the tests hand to stepArrows: a handle is a number. A new one comes at once or, with spawnEvery set,
 // no sooner than that many steps after the last, as when the game has no chevron to spare for a while. A prop in stuck
 // (every one, with allStuck) cannot be moved, as when its slot is no longer ours or the slots cannot be written. With
-// aimBudget 0 or more, that many aims a step are granted at most and the rest refused, as the add-on's kAimMax does.
+// aimBudget 0 or more, that many aims a step are granted at most and the rest refused, as the plugin's kAimMax does.
 // now counts the steps. Every move must come in a slide that an aim began, with a share in (0, 1]; a slide ends with
 // the move of share 1, and `done` follows the share of the way each prop's slide has closed: v += share * (1 - v).
 struct SimProps {
@@ -316,7 +321,7 @@ struct SimProps {
 
 constexpr double kTick = 1.0 / 60.0;  // seconds from one step of the tests to the next: a frame at 60 fps
 
-// One step of the add-on's tick, kTick after the one before, at the Distance row's default reach and with the Lane
+// One step of the plugin's tick, kTick after the one before, at the Distance row's default reach and with the Lane
 // Changes row's default domino and no arrow held closely unless they are given.
 static probe::ArrowTick step(probe::ArrowRun& run, const probe::RouteLine& line, probe::V3 car, float spacing, double nose,
                              SimProps& props, float reach = probe::kArrowReachDefault,
@@ -332,7 +337,7 @@ static probe::ArrowTick stepAtOnce(probe::ArrowRun& run, const probe::RouteLine&
     return step(run, line, car, spacing, nose, props, probe::kArrowReachDefault, probe::kSlideAtOnce);
 }
 
-// The line as the add-on reads it for that reach: from the first point the game has kept, until it is kArrowReadBeyond
+// The line as the plugin reads it for that reach: from the first point the game has kept, until it is kArrowReadBeyond
 // longer than the reach or the route ends.
 static void readLine(const std::vector<probe::V3>& pts, size_t first, probe::RouteLine& line, float reach = probe::kArrowReachDefault) {
     probe::lineClear(line);
@@ -464,7 +469,7 @@ static std::vector<probe::V3> roadPoints() {
 // further on (22 m or more along the route with the car at its entry, 130 m or more with the car on the first straight
 // or in the bend) can have their planes crossed by the car and fade, even to nothing and back; the front-only rule keeps
 // them, and they go when the car comes up to them. The route never moves, so no arrow ever moves or is given up. The
-// line is read as the add-on reads it for the reach, and no arrow is ever laid beyond the reach.
+// line is read as the plugin reads it for the reach, and no arrow is ever laid beyond the reach.
 static void checkDrive(float spacing, int spawnEvery, double nose, float reach) {
     using namespace probe;
     const std::vector<V3> pts = roadPoints();
@@ -532,7 +537,7 @@ static void checkDrive(float spacing, int spawnEvery, double nose, float reach) 
             CHECK(seen.size() == size_t(std::count(props.used.begin(), props.used.end(), 1)));
             CHECK(props.used.size() <= size_t(mostAt(reach, spacing)));  // (f)
             if (arrows.empty()) continue;
-            // (d) on the line the add-on had this tick
+            // (d) on the line the plugin had this tick
             const double me = project(line, car).along, far = project(line, arrows.back().pos).along;
             atEnd = line.whole && far > lineLength(line) - spacing && far <= lineLength(line) + 1e-3;
             filled = filled || far - me > reach - spacing || atEnd;
@@ -743,11 +748,11 @@ static void checkLeave(float spacing, double turnDeg, double nose) {
 }
 
 // The Distance row at its most. A route straight north from kO for 1500 m, a point every 10 m; the car driven along it
-// 1 m a step from 20 m to 700 m, the game trimming the route's head as it goes, the line read and made as the add-on
+// 1 m a step from 20 m to 700 m, the game trimming the route's head as it goes, the line read and made as the plugin
 // does for the reach in effect (arrowReach): 201 m with the arrows 3 m apart, 335 m at 5 m, the row's 500 m from 8 m
 // on. The line ahead never has more than kAheadPoints points (its work 2 kSmoothHalf more), and at 500 m it comes
 // within 40 of that. No arrow ever slides, is given up or is left far behind, and no place goes unfilled; there are
-// never more than kArrowMost, and the list never outgrows the room the add-on gives it. No arrow lies beyond the reach
+// never more than kArrowMost, and the list never outgrows the room the plugin gives it. No arrow lies beyond the reach
 // in effect, and once the line is laid out (the arrows come kArrowPlaceMax a step) the farthest lies within a spacing
 // of it. Then, the car standing, the route moves a lane (3.5 m) to the right: the domino takes every arrow of the long
 // line across, the farthest starting as long after the nearest as the front takes to run from the one to the other at
@@ -1992,7 +1997,7 @@ static void checkSmoothSteady() {
     }
 }
 
-// A drive along the turns route with the line made as the add-on makes it (lineAhead): the car 1 m to the right of the
+// A drive along the turns route with the line made as the plugin makes it (lineAhead): the car 1 m to the right of the
 // smoothed route, 0.5 m a step, the game trimming the route's head every step, for 40 steps to the last point 1 m or more
 // behind the car, then for 40 to the first one 2 m or more ahead of it, and so on. No arrow ever slides or is given up,
 // every arrow laid is passed, and the line never has more than kAheadPoints points (its work 2 kSmoothHalf more). Two
@@ -2382,7 +2387,7 @@ static void checkNudgeLine() {
     }
 }
 
-// The add-on's tick with Nudge Me Over, as route_probe.cpp makes it at the reach given: the line ahead from the game's
+// The plugin's tick with Nudge Me Over, as route_probe.cpp makes it at the reach given: the line ahead from the game's
 // route as it keeps it (readBehind's way), the nudge watch on that, and the arrows held against the nudge line, its
 // stretch closely, while there is a nudge, and against the line ahead otherwise, with the domino, and one started when
 // the route jumps or the nudge ends.
@@ -2563,7 +2568,7 @@ static std::vector<probe::V3> uRoute(float side, float step = 14.f) {
 // The car y metres north of kO, on the way out of uRoute.
 static probe::V3 carOut(double y) { return {kO.x, float(kO.y + y), kO.z + 0.7f}; }
 
-// What the add-on reads in a tick at that reach, the game keeping the route from its point `first` on: the line ahead,
+// What the plugin reads in a tick at that reach, the game keeping the route from its point `first` on: the line ahead,
 // and where the arrows end along it, which is returned; with `stretch` set, also what a look along the whole route finds
 // from nearFrom on (held against `was`, the stretch the last look found, when that is set).
 static double lookAhead(const std::vector<probe::V3>& pts, size_t first, probe::V3 car, probe::RouteLine& ahead,
@@ -3101,7 +3106,7 @@ static std::vector<probe::V3> twoWays(float right) {
 // the way out. Looked for afresh every metre, the stretch goes from one side to the other and back again; held against
 // the one the last look found, it stays on the side it was first found on (the left: the car starts level with one of its
 // points). A part nearer by more than kNearKeep takes it over at once. Then the hints, 0.5 m a step, the stretch looked
-// for as often as the add-on looks: looked for afresh, they are given up again and again; held against the last stretch,
+// for as often as the plugin looks: looked for afresh, they are given up again and again; held against the last stretch,
 // none is ever given up and every one lies on the left.
 static void checkNearTwo(float spacing) {
     using namespace probe;
@@ -3147,7 +3152,7 @@ static void checkNearTwo(float spacing) {
     }
 }
 
-// The route arrows' wave, on a millisecond clock as the add-on keeps it: arrow `serial` (counted from the start) takes
+// The route arrows' wave, on a millisecond clock as the plugin keeps it: arrow `serial` (counted from the start) takes
 // place serial % kPulseWave, and pulses when pulseCount passes the count it was made with. Made together, each pulses
 // exactly once a second, 0.1 s after the arrow laid before it, across the wrap from place 9 to place 0 too. Made later,
 // it waits for its place's next pulse rather than pulsing at once.
@@ -3230,7 +3235,7 @@ static void checkWaveClock(double speed, double spacing) {
 }
 
 // The wave's clock at its edges: no step before the first, none for a time that did not move on, and a car set down
-// elsewhere counts as one driving kWaveSpeedMost. A paused tick's interval added to the last step's time (as the add-on
+// elsewhere counts as one driving kWaveSpeedMost. A paused tick's interval added to the last step's time (as the plugin
 // does) leaves the clock where it was.
 static void checkWaveEdges() {
     using namespace probe;
@@ -3256,7 +3261,7 @@ static void checkWaveEdges() {
 // idleStep, a step every kTick: standing still is staying within kIdleRoom (flat) of where the standing began. Standing
 // at one place: not idle before kIdleAfter, idle from then on. Moved beyond kIdleRoom: not idle at once, and the watch
 // starts again from the new place. Rocking within the room there, and up and down: idle kIdleAfter after the move. Idle
-// there, the watch started anew (as the add-on does for a new route or a row that changed), the car not moving: not idle
+// there, the watch started anew (as the plugin does for a new route or a row that changed), the car not moving: not idle
 // before kIdleAfter from the fresh watch's first step, idle from then on. A creep that leaves the room every few seconds,
 // smoothly or in stops and starts, never becomes idle.
 static void checkIdle() {
@@ -3347,7 +3352,7 @@ static void checkRouteSlot() {
     CHECK(backAt > 0 && at(backAt) >= kSlotFallAfter && at(backAt) < kSlotFallAfter + kTick);
 }
 
-// Not wanted (on foot, or stopped), the car standing on uRoute's way out with arrows and hints out: as the add-on does,
+// Not wanted (on foot, or stopped), the car standing on uRoute's way out with arrows and hints out: as the plugin does,
 // both runs are given up at once over kIdleFade (no kRouteSettle wait) and stepped with no line and no stretch. Every
 // arrow and hint fades out a step at a time at most (checkLeaving) and is hidden kIdleFade after; nothing is placed,
 // moved or given up by the steps meanwhile. Wanted again: the arrows are laid afresh from the car, the first kArrowFirst
@@ -3412,6 +3417,1561 @@ static void checkPresets() {
     for (int p = 0; p < kIconPlaces; ++p) CHECK(!nameKnown(0, IconPlace(p)) && !nameKnown(0x12345678, IconPlace(p)));
 }
 
+// ---- the menu, the ini and the keys (solo_core.h) -------------------------------------------------------------------------
+// A generator with a fixed seed for the random walks and the fuzz, so that every run tests the same cases.
+struct Random {
+    uint64_t s;
+    uint32_t next() {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        return uint32_t(s >> 32);
+    }
+    int below(int n) { return int(next() % uint32_t(n)); }
+};
+
+static std::string valueOf(int row, int pos) {
+    char b[32];
+    solo::valueText(row, pos, b, sizeof b);
+    return b;
+}
+static std::string shownOf(int row, int pos) {
+    char b[32];
+    solo::shownText(row, pos, b, sizeof b);
+    return b;
+}
+static std::string inCase(std::string s, bool upper) {
+    for (char& c : s) c = char(upper ? std::toupper(static_cast<unsigned char>(c)) : std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+static bool sameNoCase(const char* a, const char* b) { return inCase(a, false) == inCase(b, false); }
+static bool samePositions(const int a[][solo::kRowCount], const int b[][solo::kRowCount]) {
+    for (int k = 0; k < solo::kRouteKinds; ++k)
+        if (!std::equal(a[k], a[k] + solo::kRowCount, b[k])) return false;
+    return true;
+}
+static bool asciiText(const std::string& s) {
+    return std::all_of(s.begin(), s.end(), [](char c) { return c >= ' ' && c <= '~'; });
+}
+
+// The kinds of route: three, in their order, with their tabs' (and sections') names and their routes' (the State
+// text's), each section's header its name in brackets, the tabs' names different without regard to case; the four tabs'
+// names, About last. The rows: the eleven of every arrow tab in its order (written out here), with their sections and
+// kinds; labels that differ from each other and from Menu Key and Kerosene Notice Shown without regard to case, with no
+// '='; the labels of an earlier build's rows name no setting; each number's range, step and count from the constants of
+// probe_core.h, and its default Settings'; the lists' choices and defaults; the switches'; the texts as the ini holds
+// them and the menu shows them, all different within a row; and the ini's notes, held to the ranges and choices they
+// name, the two that speak of a kind of route written out. The defaults per kind: every row's the same for the three
+// kinds but Colour's, Route on the waypoint's route and Race pink on a mission's and a race's; and defaultPositions,
+// which fills every kind so.
+static void checkSoloRows() {
+    using namespace solo;
+    const char* const tabs[] = {"Waypoint", "Missions", "Races"};
+    const char* const routes[] = {"Waypoint", "Mission", "Race"};
+    CHECK(kRouteKinds == 3 && kRouteWaypoint == 0 && kRouteMission == 1 && kRouteRace == 2);
+    for (int k = 0; k < kRouteKinds; ++k) {
+        CHECK(kindValid(k) && !std::strcmp(kKindNames[k].tab, tabs[k]) && !std::strcmp(kKindNames[k].route, routes[k]));
+        CHECK(kKindNames[k].header == "[" + std::string(tabs[k]) + "]" && !std::strcmp(tabName(k), tabs[k]));
+        for (int o = 0; o < k; ++o) CHECK(!sameNoCase(kKindNames[k].tab, kKindNames[o].tab));
+    }
+    CHECK(!kindValid(-1) && !kindValid(kRouteKinds) && kTabAbout == kRouteKinds && kTabs == 4);
+    CHECK(!std::strcmp(tabName(kTabAbout), "About") && !std::strcmp(tabName(-1), "") &&
+          !std::strcmp(tabName(kTabs), ""));
+
+    const char* const page[] = {"Show Arrows", "Colour", "Size", "Tilt", "Pulse", "Distance", "Spacing", "Lane Changes",
+                                "Nearby Route Hints", "Only In A Vehicle", "Fade When Stopped"};
+    const Section sections[] = {kSecTop,   kSecLook,  kSecLook,  kSecLook, kSecLook, kSecWhere,
+                                kSecWhere, kSecWhere, kSecWhere, kSecWhen, kSecWhen};
+    const RowKind kinds[] = {kSwitch, kList,  kNumber, kNumber, kList,  kNumber,
+                             kNumber, kList,  kSwitch, kSwitch, kSwitch};
+    CHECK(kRowCount == 11 && sizeof page / sizeof page[0] == 11 && sizeof sections / sizeof sections[0] == 11 &&
+          sizeof kinds / sizeof kinds[0] == 11);
+    for (int r = 0; r < kRowCount; ++r) {
+        const Row& row = kRows[r];
+        CHECK(!std::strcmp(row.label, page[r]) && row.section == sections[r] && row.kind == kinds[r]);
+        CHECK(!std::strchr(row.label, '=') && !sameNoCase(row.label, "Menu Key") && !sameNoCase(row.label, kNoticeLabel) &&
+              asciiText(row.label));
+        for (int o = 0; o < r; ++o) CHECK(!sameNoCase(row.label, kRows[o].label));
+        CHECK(row.count >= 2 && row.def >= 0 && row.def < row.count);
+        std::set<std::string> texts;
+        for (int p = 0; p < row.count; ++p) texts.insert(valueOf(r, p));
+        CHECK(int(texts.size()) == row.count);
+    }
+    for (const char* gone : {"In Missions", "In Races", "Mission Colour", "Race Colour"})
+        CHECK(settingNamed(gone, std::strlen(gone)) == -1);
+
+    const Settings d{};
+    struct NumberRow { int row; double least, most, step; int count; double def; };
+    const NumberRow numbers[] = {
+        {kRowSize, probe::kChevronSizeLeast, probe::kChevronSizeMost, kSizeStep, 9, d.size},
+        {kRowTilt, 0, probe::kChevronTiltMost, kTiltStep, 17, double(d.tilt)},
+        {kRowDistance, probe::kArrowReachLeast, probe::kArrowReachMost, kReachStep, 46, double(d.reach)},
+        {kRowSpacing, probe::kArrowSpacingLeast, probe::kArrowSpacingMost, kSpacingStep, 8, double(d.spacing)},
+    };
+    for (const NumberRow& n : numbers) {
+        const Row& row = kRows[n.row];
+        CHECK(row.kind == kNumber && row.step == n.step && row.count == n.count);
+        CHECK(rowNumber(n.row, 0) == n.least && rowNumber(n.row, row.count - 1) == n.most && rowNumber(n.row, row.def) == n.def);
+        for (int p = 1; p < row.count; ++p) CHECK(rowNumber(n.row, p) - rowNumber(n.row, p - 1) == n.step);
+        CHECK(!std::strcmp(optionLabel(n.row, 0), ""));
+    }
+
+    const char* presets[probe::kIconPresetCount];
+    for (int i = 0; i < probe::kIconPresetCount; ++i) presets[i] = probe::kIconPresets[i].label;
+    struct ListRow { int row; int def; const char* const* labels; int count; };
+    const ListRow lists[] = {
+        {kRowColour, d.colour, presets, probe::kIconPresetCount},
+        {kRowPulse, d.pulse, kPulseLabels, kPulseChoices},
+        {kRowLane, d.lane, kLaneLabels, kLaneChoices},
+    };
+    for (const ListRow& l : lists) {
+        CHECK(kRows[l.row].kind == kList && kRows[l.row].count == l.count && kRows[l.row].def == l.def);
+        for (int p = 0; p < l.count; ++p) CHECK(!std::strcmp(optionLabel(l.row, p), l.labels[p]) && valueOf(l.row, p) == l.labels[p]);
+        CHECK(!std::strcmp(optionLabel(l.row, l.count), "") && !std::strcmp(optionLabel(l.row, -1), ""));
+    }
+    CHECK(valueOf(kRowColour, kRows[kRowColour].def) == "Route");
+    CHECK(valueOf(kRowPulse, kRows[kRowPulse].def) == "Matches Your Speed" && valueOf(kRowLane, kRows[kRowLane].def) == "Nudge Me Over");
+
+    struct SwitchRow { int row; bool def; };
+    const SwitchRow switches[] = {{kRowArrows, d.arrows}, {kRowHints, d.hints}, {kRowVehicleOnly, d.vehicleOnly},
+                                  {kRowFadeStopped, d.fadeStopped}};
+    for (const SwitchRow& s : switches) {
+        CHECK(kRows[s.row].kind == kSwitch && kRows[s.row].count == 2 && kRows[s.row].def == int(s.def));
+        CHECK(valueOf(s.row, 0) == "Off" && valueOf(s.row, 1) == "On" && shownOf(s.row, 1) == "On" && rowNumber(s.row, 1) == 1);
+    }
+
+    // Texts as the ini holds them and as the menu shows them, at the defaults and the ends; a position out of range is
+    // brought into it, and a row that is none gives nothing.
+    CHECK(valueOf(kRowSize, kRows[kRowSize].def) == "2.0" && shownOf(kRowSize, kRows[kRowSize].def) == "2.0");
+    CHECK(valueOf(kRowTilt, kRows[kRowTilt].def) == "0" && shownOf(kRowTilt, kRows[kRowTilt].def) == "0\xC2\xB0");
+    CHECK(valueOf(kRowDistance, kRows[kRowDistance].def) == "200" && shownOf(kRowDistance, kRows[kRowDistance].def) == "200 m");
+    CHECK(valueOf(kRowSpacing, kRows[kRowSpacing].def) == "5" && shownOf(kRowSpacing, kRows[kRowSpacing].def) == "5 m");
+    CHECK(valueOf(kRowArrows, 1) == "On" && valueOf(kRowArrows, 0) == "Off");
+    CHECK(valueOf(kRowSize, 8) == "5.0" && valueOf(kRowSize, 1) == "1.5" && shownOf(kRowTilt, 16) == "80\xC2\xB0");
+    CHECK(shownOf(kRowDistance, 45) == "500 m" && shownOf(kRowSpacing, 7) == "10 m");
+    CHECK(valueOf(kRowSize, 99) == "5.0" && valueOf(kRowSize, -3) == "1.0" && valueOf(kRowColour, 10) == "Race pink");
+    CHECK(valueOf(-1, 0).empty() && valueOf(kRowCount, 0).empty() && shownOf(kRowCount, 0).empty());
+    {
+        char small[4];
+        solo::shownText(kRowDistance, 45, small, sizeof small);
+        CHECK(!std::strcmp(small, "500"));
+    }
+
+    // The notes: each the ini's comment over its row's line.
+    for (int r = 0; r < kRowCount; ++r) {
+        const Row& row = kRows[r];
+        const std::string note = row.note;
+        CHECK(!note.empty() && asciiText(note) && note.size() <= 116);
+        if (row.kind == kSwitch) CHECK(note.size() >= 10 && note.compare(note.size() - 10, 10, "On or Off.") == 0);
+        if (row.kind == kNumber) CHECK(note.find(valueOf(r, 0) + " to " + valueOf(r, row.count - 1)) != std::string::npos);
+        if (r == kRowColour || r == kRowPulse || r == kRowLane)
+            for (int p = 0; p < row.count; ++p) CHECK(note.find(optionLabel(r, p)) != std::string::npos);
+    }
+    CHECK(std::string(kRows[kRowArrows].note) == "Lays arrows on the road along this kind of route. On or Off.");
+    CHECK(std::string(kRows[kRowColour].note) ==
+          "The arrows' colour: Route, White, Yellow, Orange, Red, Pink, Purple, Blue, Green or Race pink.");
+
+    // The defaults per kind.
+    int all[kRouteKinds][kRowCount];
+    for (int(&kind)[kRowCount] : all) std::fill(std::begin(kind), std::end(kind), -7);
+    defaultPositions(all);
+    for (int k = 0; k < kRouteKinds; ++k)
+        for (int r = 0; r < kRowCount; ++r) {
+            const int want = r == kRowColour && k != kRouteWaypoint ? probe::kIconPresetGame : kRows[r].def;
+            CHECK(rowDefault(k, r) == want && all[k][r] == want);
+        }
+    CHECK(valueOf(kRowColour, rowDefault(kRouteWaypoint, kRowColour)) == "Route");
+    CHECK(valueOf(kRowColour, rowDefault(kRouteMission, kRowColour)) == "Race pink" &&
+          valueOf(kRowColour, rowDefault(kRouteRace, kRowColour)) == "Race pink");
+    CHECK(rowDefault(-1, kRowSize) == 0 && rowDefault(kRouteKinds, kRowColour) == 0);
+    CHECK(rowDefault(kRouteMission, -1) == 0 && rowDefault(kRouteMission, kRowCount) == 0);
+}
+
+// The values: every text the ini holds reads back as its position, exactly, in any case; a switch's words; what a list
+// and a number refuse; and a sweep of each number from two steps under its range to two over it in quarter steps, which
+// gives the nearest position in range, a half going up, exact only on a step.
+static void checkSoloValues() {
+    using namespace solo;
+    auto reads = [](int row, const std::string& text, int want, bool wantExact) {
+        int pos = -7;
+        bool exact = !wantExact;
+        return parseValue(row, text.c_str(), &pos, &exact) && pos == want && exact == wantExact;
+    };
+    auto refused = [](int row, const char* text) {
+        int pos = -7;
+        bool exact = true;
+        return !parseValue(row, text, &pos, &exact) && pos == -7;
+    };
+    for (int r = 0; r < kRowCount; ++r)
+        for (int p = 0; p < kRows[r].count; ++p) {
+            const std::string t = valueOf(r, p);
+            CHECK(reads(r, t, p, true) && reads(r, inCase(t, true), p, true) && reads(r, inCase(t, false), p, true));
+        }
+    for (int r : {kRowArrows, kRowHints, kRowVehicleOnly, kRowFadeStopped}) {
+        for (const char* w : {"on", "ON", "On", "1", "true", "True", "TRUE", "yes", "YES"}) CHECK(reads(r, w, 1, true));
+        for (const char* w : {"off", "OFF", "0", "false", "FALSE", "no", "No"}) CHECK(reads(r, w, 0, true));
+        for (const char* w : {"Onx", "", "2", "o", "of", "yess", "-1", "1.0"}) CHECK(refused(r, w));
+    }
+    for (int r : {kRowColour, kRowPulse, kRowLane})
+        for (const char* w : {"0", "1", "3", "Teal", "", "Routes", "On"}) CHECK(refused(r, w));
+    CHECK(reads(kRowColour, "race PINK", probe::kIconPresetGame, true) && reads(kRowPulse, "matches your speed", kPulseMatch, true));
+    CHECK(reads(kRowLane, "CALM", kLaneCalm, true) && reads(kRowPulse, "off", kPulseOff, true));
+
+    for (int r : {kRowSize, kRowTilt, kRowDistance, kRowSpacing}) {
+        const Row& row = kRows[r];
+        const int last = 4 * (row.count - 1);
+        for (int k = -8; k <= last + 8; ++k) {
+            char t[32];
+            snprintf(t, sizeof t, "%.3f", row.lo + row.step * k / 4.0);
+            const int nearest = int(std::floor((k + 2) / 4.0));
+            CHECK(reads(r, t, std::min(std::max(nearest, 0), row.count - 1), k % 4 == 0 && k >= 0 && k <= last));
+        }
+        for (const char* w : {"", " ", "abc", "2e2", "200abc", "200 m", "1,5", "nan", "inf", ".5", "1234567890123", "2.", "+",
+                              "-", "--5", "0x10", " 200", "200 "})
+            CHECK(refused(r, w));
+    }
+    CHECK(reads(kRowDistance, "9999", 45, false) && reads(kRowDistance, "-5", 0, false) && reads(kRowDistance, "204", 15, false));
+    CHECK(reads(kRowDistance, "205", 16, false) && reads(kRowDistance, "200", 15, true) && reads(kRowDistance, "000000000200", 15, true));
+    CHECK(reads(kRowSize, "2.25", 3, false) && reads(kRowSize, "2.2", 2, false) && reads(kRowSize, "+3", 4, true));
+    CHECK(reads(kRowSpacing, "+3", 0, true) && reads(kRowTilt, "-0", 0, true) && reads(kRowTilt, "999999999999", 16, false));
+    int pos = -7;
+    CHECK(!parseValue(-1, "On", &pos, nullptr) && !parseValue(kRowCount, "On", &pos, nullptr) && !parseValue(kRowArrows, nullptr, &pos, nullptr));
+    CHECK(pos == -7 && parseValue(kRowArrows, "On", &pos, nullptr) && pos == 1);
+}
+
+// The menu: a new one is closed, on the Waypoint tab and the first row, and asks for no key. The tab before and after:
+// round the four tabs both ways from every tab, the selected row kept (one out of range too) and no position changed;
+// four steps either way come back, having shown every tab once. In each arrow tab: Down goes round the eleven rows
+// once, Up from the first is the last, and neither changes a value; each of the five keys on every row from every
+// position of that tab's kind: only that kind's position of that row can change, within its range; the step names that
+// kind and row exactly when it changed; Left, Right and Enter leave the selection; a switch flips on each; a list goes
+// round both ends, Enter as Right; a number stops at both ends and leaves Enter alone; none makes the menu ask. In
+// About: Up, Down, Left and Right change nothing, the selected row included, and Enter alone makes the menu ask. While
+// it asks no key does anything, a tab's neither. A tab or a selected row out of range is the first's. Then a random
+// walk of 100,000 keys keeps all of it.
+static void checkSoloMenu() {
+    using namespace solo;
+    const Nav keys[] = {kNavUp, kNavDown, kNavLeft, kNavRight, kNavEnter, kNavTabBefore, kNavTabAfter};
+    const Nav rowKeys[] = {kNavUp, kNavDown, kNavLeft, kNavRight, kNavEnter};
+    int def[kRouteKinds][kRowCount];
+    defaultPositions(def);
+    // A menu at the defaults, on a tab, with a row selected.
+    auto menuAt = [&def](int tab, int cursor) {
+        Menu m;
+        std::memcpy(m.pos, def, sizeof m.pos);
+        m.tab = tab;
+        m.cursor = cursor;
+        return m;
+    };
+    auto none = [](const MenuChange& c) { return c.kind == -1 && c.row == -1; };
+    {
+        Menu m;
+        CHECK(!m.open && m.tab == kRouteWaypoint && m.cursor == 0 && !m.asking);
+    }
+
+    for (int tab = 0; tab < kTabs; ++tab)
+        for (int cursor : {0, 1, 5, kRowCount - 1, -3, kRowCount + 2}) {
+            Menu after = menuAt(tab, cursor), before = menuAt(tab, cursor);
+            CHECK(none(menuStep(after, kNavTabAfter)) && after.tab == (tab + 1) % kTabs && after.cursor == cursor);
+            CHECK(none(menuStep(before, kNavTabBefore)) && before.tab == (tab + kTabs - 1) % kTabs &&
+                  before.cursor == cursor);
+            CHECK(samePositions(after.pos, def) && samePositions(before.pos, def) && !after.asking && !before.asking);
+        }
+    for (Nav key : {kNavTabAfter, kNavTabBefore}) {
+        Menu m = menuAt(kRouteWaypoint, 4);
+        bool seen[kTabs] = {};
+        for (int i = 0; i < kTabs; ++i) {
+            CHECK(m.tab >= 0 && m.tab < kTabs && !seen[m.tab]);
+            if (m.tab >= 0 && m.tab < kTabs) seen[m.tab] = true;
+            menuStep(m, key);
+        }
+        CHECK(m.tab == kRouteWaypoint && m.cursor == 4);
+    }
+    {
+        Menu m = menuAt(kRouteWaypoint, 0);
+        for (int want : {int(kRouteMission), int(kRouteRace), kTabAbout, int(kRouteWaypoint)})
+            CHECK(none(menuStep(m, kNavTabAfter)) && m.tab == want);
+        CHECK(none(menuStep(m, kNavTabBefore)) && m.tab == kTabAbout);
+    }
+
+    for (int kind = 0; kind < kRouteKinds; ++kind) {
+        Menu m = menuAt(kind, 0);
+        bool seen[kRowCount] = {};
+        for (int i = 0; i < kRowCount; ++i) {
+            CHECK(m.cursor >= 0 && m.cursor < kRowCount && !seen[m.cursor]);
+            if (m.cursor >= 0 && m.cursor < kRowCount) seen[m.cursor] = true;
+            CHECK(none(menuStep(m, kNavDown)) && !m.asking && m.tab == kind);
+        }
+        CHECK(m.cursor == 0 && samePositions(m.pos, def));
+        CHECK(none(menuStep(m, kNavUp)) && m.cursor == kRowCount - 1 && none(menuStep(m, kNavDown)) && m.cursor == 0);
+        CHECK(samePositions(m.pos, def) && !m.asking);
+
+        for (int r = 0; r < kRowCount; ++r) {
+            const int count = kRows[r].count;
+            for (int p = 0; p < count; ++p)
+                for (Nav key : rowKeys) {
+                    Menu t = menuAt(kind, r);
+                    t.pos[kind][r] = p;
+                    int before[kRouteKinds][kRowCount];
+                    std::memcpy(before, t.pos, sizeof before);
+                    const MenuChange got = menuStep(t, key);
+                    const int now = t.pos[kind][r];
+                    for (int k = 0; k < kRouteKinds; ++k)
+                        for (int o = 0; o < kRowCount; ++o)
+                            if (k != kind || o != r) CHECK(t.pos[k][o] == before[k][o]);
+                    CHECK(now >= 0 && now < count && t.tab == kind && !t.asking);
+                    CHECK(now != p ? got.kind == kind && got.row == r : none(got));
+                    if (key == kNavUp || key == kNavDown) {
+                        CHECK(now == p && t.cursor == (r + (key == kNavUp ? kRowCount - 1 : 1)) % kRowCount);
+                        continue;
+                    }
+                    CHECK(t.cursor == r);
+                    int want = p;
+                    if (kRows[r].kind == kSwitch) want = 1 - p;
+                    else if (kRows[r].kind == kList) want = key == kNavLeft ? (p + count - 1) % count : (p + 1) % count;
+                    else if (key == kNavLeft) want = std::max(p - 1, 0);
+                    else if (key == kNavRight) want = std::min(p + 1, count - 1);
+                    CHECK(now == want);
+                }
+        }
+    }
+
+    for (int cursor : {-1000, -1, 0, 3, kRowCount - 1, int(kRowCount), 1000})
+        for (Nav key : rowKeys) {
+            Menu t = menuAt(kTabAbout, cursor);
+            CHECK(none(menuStep(t, key)) && t.tab == kTabAbout && t.cursor == cursor && samePositions(t.pos, def));
+            CHECK(t.asking == (key == kNavEnter));
+        }
+
+    for (int tab : {-1, 0, 1, 2, 3, kTabs})
+        for (int cursor : {0, 6, int(kRowCount)})
+            for (Nav key : keys) {
+                Menu t = menuAt(tab, cursor);
+                t.asking = true;
+                CHECK(none(menuStep(t, key)) && t.asking && t.tab == tab && t.cursor == cursor &&
+                      samePositions(t.pos, def));
+            }
+
+    for (int bad : {-1000, -1, kTabs, kTabs + 1, 1000})  // a tab out of range is the first's, Waypoint
+        for (int cursor : {0, 2})
+            for (Nav key : keys) {
+                Menu t = menuAt(bad, cursor), first = menuAt(kRouteWaypoint, cursor);
+                const MenuChange got = menuStep(t, key), want = menuStep(first, key);
+                CHECK(got.kind == want.kind && got.row == want.row && t.tab == first.tab && t.cursor == first.cursor);
+                CHECK(samePositions(t.pos, first.pos) && t.asking == first.asking);
+            }
+    for (int kind = 0; kind < kRouteKinds; ++kind)  // a selected row out of range is the first
+        for (int bad : {-1000, -1, int(kRowCount), kRowCount + 1, 1000})
+            for (Nav key : rowKeys) {
+                Menu t = menuAt(kind, bad), first = menuAt(kind, 0);
+                const MenuChange got = menuStep(t, key), want = menuStep(first, key);
+                CHECK(got.kind == want.kind && got.row == want.row && t.tab == first.tab && t.cursor == first.cursor);
+                CHECK(samePositions(t.pos, first.pos) && !t.asking);
+            }
+
+    Random rnd{0x5EED0001};
+    Menu w = menuAt(kRouteWaypoint, 0);
+    for (int i = 0; i < 100000; ++i) {
+        const Nav key = keys[rnd.below(int(sizeof keys / sizeof keys[0]))];
+        int before[kRouteKinds][kRowCount];
+        std::memcpy(before, w.pos, sizeof before);
+        const int tab = w.tab, cursor = w.cursor;
+        const MenuChange got = menuStep(w, key);
+        // The menu asks exactly after Enter in About; the walk then answers, as the plugin does.
+        CHECK(w.asking == (tab == kTabAbout && key == kNavEnter));
+        w.asking = false;
+        const bool tabKey = key == kNavTabBefore || key == kNavTabAfter;
+        const int tabNow = key == kNavTabAfter    ? (tab + 1) % kTabs
+                           : key == kNavTabBefore ? (tab + kTabs - 1) % kTabs
+                                                  : tab;
+        CHECK(w.tab == tabNow);
+        if (tab == kTabAbout || (key != kNavUp && key != kNavDown)) CHECK(w.cursor == cursor);
+        bool inRange = w.cursor >= 0 && w.cursor < kRowCount, others = true;
+        for (int k = 0; k < kRouteKinds; ++k)
+            for (int o = 0; o < kRowCount; ++o) {
+                inRange = inRange && w.pos[k][o] >= 0 && w.pos[k][o] < kRows[o].count;
+                if (k != got.kind || o != got.row) others = others && w.pos[k][o] == before[k][o];
+            }
+        CHECK(inRange && others);
+        CHECK(none(got) || (!tabKey && solo::kindValid(tab) && got.kind == tab && got.row == cursor &&
+                            w.pos[tab][cursor] != before[tab][cursor]));
+    }
+}
+
+// RouteArrows.ini at its defaults, as the design gives it (DESIGN-093 section 9), lines ending CR LF.
+static const char kIniDefaults[] =
+    "; Route Arrows settings.\r\n"
+    "; The menu in the game changes them and then writes this file anew: text you add here is not kept.\r\n"
+    "; To change them here, close the game first, or press ViceHook's plugin reload key (Insert) after you save.\r\n"
+    "; A setting that is missing or makes no sense takes its default.\r\n"
+    "\r\n"
+    "; The key that opens and closes the menu: F1 to F12, Insert, Delete, Home, End, PageUp, PageDown, Pause, "
+    "ScrollLock,\r\n"
+    "; or another key's code such as 0x4B (K). Only the keyboard opens the menu; a controller works inside it.\r\n"
+    "Menu Key = F11\r\n"
+    "\r\n"
+    "; Only for players who also use Kerosene, whose Noclip key is F11 too. Route Arrows says so once, in a corner "
+    "message,\r\n"
+    "; and then writes Yes here. Write No to see that message again.\r\n"
+    "Kerosene Notice Shown = No\r\n"
+    "\r\n"
+    "; Each kind of route has its own arrows: the route to your waypoint, a mission's route and a race's.\r\n"
+    "; The three sections below hold the same settings, one set for each.\r\n"
+    "\r\n"
+    "[Waypoint]\r\n"
+    "; Lays arrows on the road along this kind of route. On or Off.\r\n"
+    "Show Arrows = On\r\n"
+    "\r\n"
+    "; The arrows' colour: Route, White, Yellow, Orange, Red, Pink, Purple, Blue, Green or Race pink.\r\n"
+    "Colour = Route\r\n"
+    "; How big each arrow is: 1.0 to 5.0 in steps of 0.5.\r\n"
+    "Size = 2.0\r\n"
+    "; How far the arrows lean back towards you, in degrees: 0 to 80 in steps of 5.\r\n"
+    "Tilt = 0\r\n"
+    "; The wave the arrows pulse in: Off, Matches Your Speed or Constant.\r\n"
+    "Pulse = Matches Your Speed\r\n"
+    "\r\n"
+    "; How far ahead the arrows reach, in metres: 50 to 500 in steps of 10.\r\n"
+    "Distance = 200\r\n"
+    "; The gap between two arrows, in metres: 3 to 10.\r\n"
+    "Spacing = 5\r\n"
+    "; What the arrows do when you change lanes: Nudge Me Over, Follow The Route or Calm.\r\n"
+    "Lane Changes = Nudge Me Over\r\n"
+    "; Dimmer arrows where a later part of the route passes nearby. On or Off.\r\n"
+    "Nearby Route Hints = On\r\n"
+    "\r\n"
+    "; Shows the arrows only while you are in a vehicle. On or Off.\r\n"
+    "Only In A Vehicle = On\r\n"
+    "; Fades the arrows out when you have stood still for 10 seconds. On or Off.\r\n"
+    "Fade When Stopped = On\r\n"
+    "\r\n"
+    "[Missions]\r\n"
+    "; The same settings as under [Waypoint].\r\n"
+    "Show Arrows = On\r\n"
+    "Colour = Race pink\r\n"
+    "Size = 2.0\r\n"
+    "Tilt = 0\r\n"
+    "Pulse = Matches Your Speed\r\n"
+    "Distance = 200\r\n"
+    "Spacing = 5\r\n"
+    "Lane Changes = Nudge Me Over\r\n"
+    "Nearby Route Hints = On\r\n"
+    "Only In A Vehicle = On\r\n"
+    "Fade When Stopped = On\r\n"
+    "\r\n"
+    "[Races]\r\n"
+    "; The same settings as under [Waypoint].\r\n"
+    "Show Arrows = On\r\n"
+    "Colour = Race pink\r\n"
+    "Size = 2.0\r\n"
+    "Tilt = 0\r\n"
+    "Pulse = Matches Your Speed\r\n"
+    "Distance = 200\r\n"
+    "Spacing = 5\r\n"
+    "Lane Changes = Nudge Me Over\r\n"
+    "Nearby Route Hints = On\r\n"
+    "Only In A Vehicle = On\r\n"
+    "Fade When Stopped = On\r\n";
+
+// RouteArrows.ini at its defaults as an earlier build wrote it (DESIGN-091 section 9.1): Menu Key, fifteen rows under
+// no section, and the notice.
+static const char kIni090[] =
+    "; Route Arrows settings.\r\n"
+    "; The menu in the game changes them and then writes this file anew: text you add here is not kept.\r\n"
+    "; To change them here, close the game first, or press ViceHook's plugin reload key (Insert) after you save.\r\n"
+    "; A setting that is missing or makes no sense takes its default.\r\n"
+    "\r\n"
+    "; The key that opens and closes the menu: F1 to F12, Insert, Delete, Home, End, PageUp, PageDown, Pause, "
+    "ScrollLock,\r\n"
+    "; or another key's code such as 0x4B (K). Only the keyboard opens the menu; a controller works inside it.\r\n"
+    "Menu Key = F11\r\n"
+    "\r\n"
+    "; Lays arrows on the road along your GPS route. On or Off.\r\n"
+    "Show Arrows = On\r\n"
+    "; Also along a mission's route, when you have set no waypoint. On or Off.\r\n"
+    "In Missions = On\r\n"
+    "; Also in a race, along its route to the next checkpoint. On or Off.\r\n"
+    "In Races = On\r\n"
+    "\r\n"
+    "; The colour on the route to your waypoint: Route, White, Yellow, Orange, Red, Pink, Purple, Blue, Green or Race pink.\r\n"
+    "Colour = Route\r\n"
+    "; The colour on a mission's route: the same choices as Colour.\r\n"
+    "Mission Colour = Race pink\r\n"
+    "; The colour on a race's route: the same choices as Colour.\r\n"
+    "Race Colour = Race pink\r\n"
+    "; How big each arrow is: 1.0 to 5.0 in steps of 0.5.\r\n"
+    "Size = 2.0\r\n"
+    "; How far the arrows lean back towards you, in degrees: 0 to 80 in steps of 5.\r\n"
+    "Tilt = 0\r\n"
+    "; The wave the arrows pulse in: Off, Matches Your Speed or Constant.\r\n"
+    "Pulse = Matches Your Speed\r\n"
+    "\r\n"
+    "; How far ahead the arrows reach, in metres: 50 to 500 in steps of 10.\r\n"
+    "Distance = 200\r\n"
+    "; The gap between two arrows, in metres: 3 to 10.\r\n"
+    "Spacing = 5\r\n"
+    "; What the arrows do when you change lanes: Nudge Me Over, Follow The Route or Calm.\r\n"
+    "Lane Changes = Nudge Me Over\r\n"
+    "; Dimmer arrows where a later part of the route passes nearby. On or Off.\r\n"
+    "Nearby Route Hints = On\r\n"
+    "\r\n"
+    "; Shows the arrows only while you are in a vehicle. On or Off.\r\n"
+    "Only In A Vehicle = On\r\n"
+    "; Fades the arrows out when you have stood still for 10 seconds. On or Off.\r\n"
+    "Fade When Stopped = On\r\n"
+    "\r\n"
+    "; Only for players who also use Kerosene, whose Noclip key is F11 too. Route Arrows says so once, in a corner "
+    "message,\r\n"
+    "; and then writes Yes here. Write No to see that message again.\r\n"
+    "Kerosene Notice Shown = No\r\n";
+
+// Parses a file's text, as a string.
+static solo::Ini parsed(const std::string& s) { return solo::parseIni(s.data(), s.size()); }
+
+// A text with zero bytes in it, from a literal: all of it but the literal's own end.
+template <size_t N> static std::string bytes(const char (&s)[N]) { return std::string(s, N - 1); }
+
+// The ini: the defaults' text byte for byte, its lines ASCII and at most 120 long; Menu Key's line and the notice's
+// once each, in that order, before the sections; the three sections' headers once each and in order, each with every
+// row's line once, in order, under its note in the first and under kIniSameAs's line alone in the others; each kind's
+// values written under its own header. The round trip of the defaults, of every position of every row of every kind and
+// of 2,000 random settings of all three kinds, each with three keys and the notice both ways, and of every key the file
+// may name; a key that cannot be used written as F11. The empty text; what is tolerated; each kind of wrong line with
+// its note and the default (the kind's own) or the nearest value; a comment after a value; the later of two lines, and
+// of two sections; each of the 35 settings' lines broken alone; the notes' limit; Menu Key's names and what it refuses.
+// The sections: the headers' forms and case; a line starting with '[' that is no section, with what follows it skipped;
+// a row's line before any header; Menu Key and the notice inside a section and inside a skipped part; the file an
+// earlier build wrote; found up to 35; hostile lines; and the fuzz: random bytes, the default text with bytes changed,
+// and random lines of the file's own kinds.
+static void checkSoloIni() {
+    using namespace solo;
+    int def[kRouteKinds][kRowCount];
+    defaultPositions(def);
+    const std::string text = formatIni(def, kMenuKeyDefault, false);
+    CHECK(text == kIniDefaults);
+
+    std::vector<std::string> lines;
+    for (size_t at = 0; at < text.size();) {
+        const size_t end = text.find("\r\n", at);
+        CHECK(end != std::string::npos);
+        if (end == std::string::npos) break;
+        lines.push_back(text.substr(at, end - at));
+        at = end + 2;
+    }
+    for (const std::string& line : lines) CHECK(line.size() <= 120 && asciiText(line));
+    // The lines in [from, to) that start with head: how many, and the first one's index in where.
+    auto startingWith = [&lines](const std::string& head, size_t from, size_t to, size_t* where) {
+        size_t found = 0;
+        for (size_t i = from; i < to && i < lines.size(); ++i)
+            if (lines[i].compare(0, head.size(), head) == 0 && !found++) *where = i;
+        return found;
+    };
+    size_t keyAt = 0, noticeAt = 0, headerAt[kRouteKinds] = {};
+    CHECK(startingWith("Menu Key = ", 0, lines.size(), &keyAt) == 1 && lines[keyAt] == "Menu Key = F11");
+    CHECK(startingWith("Kerosene Notice Shown = ", 0, lines.size(), &noticeAt) == 1 &&
+          lines[noticeAt] == "Kerosene Notice Shown = No" && noticeAt > keyAt);
+    for (int k = 0; k < kRouteKinds; ++k) {
+        CHECK(startingWith(kKindNames[k].header, 0, lines.size(), &headerAt[k]) == 1 &&
+              lines[headerAt[k]] == kKindNames[k].header);
+        CHECK(headerAt[k] > (k ? headerAt[k - 1] : noticeAt));
+    }
+    for (int k = 0; k < kRouteKinds; ++k) {
+        const size_t end = k + 1 < kRouteKinds ? headerAt[k + 1] : lines.size();
+        size_t last = headerAt[k];
+        if (k) {  // the comment, the rows, and a blank line before the next section
+            CHECK(lines[headerAt[k] + 1] == "; The same settings as under [Waypoint].");
+            CHECK(end - headerAt[k] == size_t(kRowCount) + 2 + (k + 1 < kRouteKinds ? 1 : 0));
+        }
+        for (int r = 0; r < kRowCount; ++r) {
+            const std::string head = std::string(kRows[r].label) + " = ";
+            size_t where = 0;
+            CHECK(startingWith(head, headerAt[k], end, &where) == 1 && where > last &&
+                  lines[where] == head + valueOf(r, def[k][r]));
+            if (k == 0) CHECK(where > 0 && lines[where - 1] == std::string("; ") + kRows[r].note);
+            else CHECK(where == headerAt[k] + 2 + size_t(r));
+            last = where;
+        }
+    }
+    {  // each kind's values under its own header: Size 1.0 on the waypoint's route, 1.5 on a mission's, 2.0 on a race's
+        int pos[kRouteKinds][kRowCount];
+        std::memcpy(pos, def, sizeof pos);
+        for (int k = 0; k < kRouteKinds; ++k) pos[k][kRowSize] = k;
+        const std::string s = formatIni(pos, kMenuKeyDefault, false);
+        const size_t w = s.find("\r\n[Waypoint]\r\n"), m = s.find("\r\n[Missions]\r\n"), r = s.find("\r\n[Races]\r\n");
+        const size_t sw = s.find("\r\nSize = 1.0\r\n"), sm = s.find("\r\nSize = 1.5\r\n");
+        const size_t sr = s.find("\r\nSize = 2.0\r\n");
+        CHECK(w < sw && sw < m && m < sm && sm < r && r < sr && sr != std::string::npos);
+    }
+
+    CHECK(kIniSettings == 35);
+    auto roundTrip = [](const int pos[][kRowCount], int key, bool notice) {
+        const Ini ini = parsed(formatIni(pos, key, notice));
+        return samePositions(ini.pos, pos) && ini.menuKey == key && ini.noticeShown == notice &&
+               ini.found == kIniSettings && ini.notes.empty();
+    };
+    // Each set of positions with F11, Home and a key with no name, and the notice not shown and shown.
+    auto roundTrips = [&roundTrip](const int pos[][kRowCount]) {
+        for (int key : {kKeyF11, 0x24, 0x4B})
+            for (bool notice : {false, true}) CHECK(roundTrip(pos, key, notice));
+    };
+    roundTrips(def);
+    for (int k = 0; k < kRouteKinds; ++k)
+        for (int r = 0; r < kRowCount; ++r)
+            for (int p = 0; p < kRows[r].count; ++p) {
+                int pos[kRouteKinds][kRowCount];
+                std::memcpy(pos, def, sizeof pos);
+                pos[k][r] = p;
+                roundTrips(pos);
+            }
+    Random rnd{0x5EED0002};
+    for (int i = 0; i < 2000; ++i) {
+        int pos[kRouteKinds][kRowCount];
+        for (int k = 0; k < kRouteKinds; ++k)
+            for (int r = 0; r < kRowCount; ++r) pos[k][r] = rnd.below(kRows[r].count);
+        roundTrips(pos);
+    }
+    for (int vk = 0; vk < kKeyCodes; ++vk)
+        if (keyUsable(vk)) CHECK(roundTrip(def, vk, false) && roundTrip(def, vk, true));
+    CHECK(formatIni(def, 0x4B, false).find("\r\nMenu Key = 0x4B\r\n") != std::string::npos);
+    for (int refused : {0, kKeyEnter, 0xC3, 0xC8, 300, kKeyQ, kKeyE})  // written as F11
+        CHECK(formatIni(def, refused, false) == text);
+    {
+        std::string yes = text;
+        const std::string no = "\r\nKerosene Notice Shown = No\r\n";
+        yes.replace(yes.find(no), no.size(), "\r\nKerosene Notice Shown = Yes\r\n");
+        CHECK(formatIni(def, kMenuKeyDefault, true) == yes);
+    }
+
+    for (const Ini& e : {parseIni("", 0), parseIni(nullptr, 0)})
+        CHECK(samePositions(e.pos, def) && e.menuKey == kMenuKeyDefault && !e.noticeShown && e.found == 0 && e.notes.empty());
+
+    // Tolerated: LF alone, a byte order mark, spaces and tabs, any case and no spaces round '=', comment lines, blank
+    // lines.
+    auto readsAs = [](const std::string& s, int kind, int row, int pos, int found) {
+        const Ini ini = parsed(s);
+        return ini.pos[kind][row] == pos && ini.found == found && ini.notes.empty();
+    };
+    {
+        std::string lf;
+        for (char c : text)
+            if (c != '\r') lf += c;
+        const Ini ini = parsed(lf);
+        CHECK(samePositions(ini.pos, def) && ini.menuKey == kMenuKeyDefault && ini.found == kIniSettings &&
+              ini.notes.empty());
+        const Ini bom = parsed("\xEF\xBB\xBF" + text);
+        CHECK(samePositions(bom.pos, def) && bom.found == kIniSettings && bom.notes.empty());
+    }
+    CHECK(readsAs("\xEF\xBB\xBF[Waypoint]\r\nShow Arrows = Off\r\n", kRouteWaypoint, kRowArrows, 0, 1));
+    CHECK(readsAs("[Missions]\n \t Show Arrows \t=\t Off \t \r\n", kRouteMission, kRowArrows, 0, 1));
+    CHECK(readsAs("[Races]\nshow arrows=off", kRouteRace, kRowArrows, 0, 1) &&
+          readsAs("[Races]\nSIZE=4.5\n", kRouteRace, kRowSize, 7, 1));
+    CHECK(readsAs("# a note\n; another\n[Races]\n\n   \n\t\r\n\r\nTilt = 10\n\n", kRouteRace, kRowTilt, 2, 1));
+    {  // a CR alone ends no line
+        const Ini ini = parsed("[Waypoint]\nPulse = Constant\rDistance = 300\n");
+        CHECK(ini.pos[kRouteWaypoint][kRowPulse] == kRows[kRowPulse].def &&
+              ini.pos[kRouteWaypoint][kRowDistance] == kRows[kRowDistance].def && ini.notes.size() == 1);
+    }
+
+    // Wrong lines, each on the file's seventh line, in Waypoint's section: its note, and the default or the nearest
+    // value; the lines around it and the other kinds as they were.
+    const std::string six = "; six lines before\r\n\r\n[Waypoint]\r\nSize = 2.0\r\n#\r\n\r\n";
+    struct Wrong { const char* line; const char* note; int row, pos; };
+    const Wrong wrong[] = {
+        {"Show Arrows Off", "line 7: no '=' in \"Show Arrows Off\"", kRowArrows, 1},
+        {"Colur = Yellow", "line 7: \"Colur\" is not a setting", kRowColour, 0},
+        {"Colour = Teal", "line 7: Colour = \"Teal\" makes no sense: Route is used", kRowColour, 0},
+        {"Distance = 9999", "line 7: Distance = \"9999\" is not one of its values: 500 is used", kRowDistance, 45},
+        {"Distance = 204", "line 7: Distance = \"204\" is not one of its values: 200 is used", kRowDistance, 15},
+        {"Size = 3.0 ; bigger", "line 7: Size = \"3.0 ; bigger\" makes no sense: 2.0 is used", kRowSize, 2},
+        {"Show Arrows = 200abc", "line 7: Show Arrows = \"200abc\" makes no sense: On is used", kRowArrows, 1},
+        {"Menu Key = banana", "line 7: Menu Key = \"banana\" names no key that can be used: F11 is used", kRowArrows, 1},
+    };
+    for (const Wrong& w : wrong) {
+        const Ini ini = parsed(six + w.line + "\r\nSpacing = 3\r\n");
+        CHECK(ini.notes.size() == 1 && ini.notes[0] == w.note && ini.pos[kRouteWaypoint][w.row] == w.pos &&
+              ini.menuKey == kMenuKeyDefault);
+        CHECK(ini.pos[kRouteWaypoint][kRowSpacing] == 0 && ini.pos[kRouteWaypoint][kRowSize] == 2);
+        for (int k = kRouteMission; k < kRouteKinds; ++k) CHECK(std::equal(ini.pos[k], ini.pos[k] + kRowCount, def[k]));
+        const Ini bom = parsed("\xEF\xBB\xBF" + six + w.line);
+        CHECK(bom.notes.size() == 1 && bom.notes[0] == w.note);
+    }
+    {  // a wrong value in a mission's or a race's section gives that kind's default
+        const Ini ini = parsed("[Missions]\nColour = Teal\n[Races]\nColour = Yellow\nColour = Teal\n");
+        CHECK(ini.pos[kRouteMission][kRowColour] == probe::kIconPresetGame &&
+              ini.pos[kRouteRace][kRowColour] == probe::kIconPresetGame);
+        CHECK(ini.notes == (std::vector<std::string>{"line 2: Colour = \"Teal\" makes no sense: Race pink is used",
+                                                     "line 5: Colour = \"Teal\" makes no sense: Race pink is used"}));
+        CHECK(ini.found == 0 && ini.pos[kRouteWaypoint][kRowColour] == 0);
+    }
+    {
+        const Ini ini = parsed("[Races]\nDistance = 9999\nTilt = abc\nMenu Key = Home\nColour = Yellow\n");
+        CHECK(ini.pos[kRouteRace][kRowDistance] == 45 && ini.pos[kRouteRace][kRowTilt] == 0 &&
+              ini.pos[kRouteRace][kRowColour] == 2 && ini.menuKey == 0x24);
+        CHECK(ini.notes.size() == 2 && ini.found == 2);
+        const Ini longLine = parsed("[Waypoint]\n" + std::string(300, 'x') + "\n" + std::string(300, 'y') +
+                                    " = 1\nSize = " + std::string(300, '7'));
+        CHECK(longLine.notes.size() == 3);
+        for (const std::string& n : longLine.notes) CHECK(n.size() < 140 && asciiText(n) && n.find("...") != std::string::npos);
+        const Ini odd = parsed("Col\x01our\xFF = \x7F\n");
+        CHECK(odd.notes.size() == 1 && odd.notes[0] == "line 1: \"Col?our?\" is not a setting");
+        const Ini zero = parsed(bytes("[Waypoint]\nShow Arrows = Off\0x\nSize = 3.0\0"));
+        CHECK(zero.pos[kRouteWaypoint][kRowArrows] == 1 && zero.pos[kRouteWaypoint][kRowSize] == 2 &&
+              zero.notes.size() == 2 && zero.found == 0);
+    }
+
+    // The later of two lines for one setting decides, a wrong one too; and so in a section that comes twice, whichever
+    // sections lie between.
+    CHECK(readsAs("[Waypoint]\nSize = 3.0\nSize = 4.0\n", kRouteWaypoint, kRowSize, 6, 1) &&
+          readsAs("[waypoint]\r\nsize = 3.0\r\nSIZE = 4.0", kRouteWaypoint, kRowSize, 6, 1));
+    {
+        const Ini ini = parsed("[Waypoint]\nSize = 3.0\nSize = abc\nMenu Key = F5\nMenu Key = banana\n");
+        CHECK(ini.pos[kRouteWaypoint][kRowSize] == 2 && ini.menuKey == kMenuKeyDefault && ini.found == 0 &&
+              ini.notes.size() == 2);
+        const Ini back = parsed("[Waypoint]\nSize = abc\nSize = 3.0\nMenu Key = banana\nMenu Key = Home\n");
+        CHECK(back.pos[kRouteWaypoint][kRowSize] == 4 && back.menuKey == 0x24 && back.found == 2 &&
+              back.notes.size() == 2);
+        const Ini twice = parsed("[Missions]\nSize = 3.0\nTilt = 10\n[Races]\nSize = 1.0\n[missions]\nSize = 4.0\n");
+        CHECK(twice.pos[kRouteMission][kRowSize] == 6 && twice.pos[kRouteMission][kRowTilt] == 2 &&
+              twice.pos[kRouteRace][kRowSize] == 0);
+        CHECK(twice.pos[kRouteWaypoint][kRowSize] == def[kRouteWaypoint][kRowSize]);
+        CHECK(twice.found == 3 && twice.notes.empty());
+        const Ini wrongLater = parsed("[Races]\nSize = 3.0\n[Races]\nSize = abc\n");
+        CHECK(wrongLater.pos[kRouteRace][kRowSize] == def[kRouteRace][kRowSize] && wrongLater.found == 0 &&
+              wrongLater.notes.size() == 1);
+        const Ini doubled = parsed(text + text);
+        CHECK(samePositions(doubled.pos, def) && doubled.found == kIniSettings && doubled.notes.empty());
+    }
+
+    // Each setting's line broken in turn, each kind's rows', Menu Key's and the notice's, leaves every other one as
+    // written.
+    {
+        int written[kRouteKinds][kRowCount];
+        for (int k = 0; k < kRouteKinds; ++k)
+            for (int r = 0; r < kRowCount; ++r) written[k][r] = (def[k][r] + 1) % kRows[r].count;
+        const std::string file = formatIni(written, 0x24, true);
+        for (int s = 0; s < kIniSettings; ++s) {  // the rows' kind by kind, then Menu Key and the notice
+            const bool isRow = s < kRouteKinds * kRowCount, isKey = s == kRouteKinds * kRowCount;
+            const int kind = s / kRowCount, row = s % kRowCount;
+            std::string label = isKey ? "Menu Key" : "Kerosene Notice Shown", value = isKey ? "Home" : "Yes";
+            size_t from = 0;
+            if (isRow) {
+                label = kRows[row].label;
+                value = valueOf(row, written[kind][row]);
+                from = file.find(std::string("\r\n") + kKindNames[kind].header + "\r\n");
+            }
+            const std::string line = label + " = " + value + "\r\n";
+            const size_t at = from == std::string::npos ? from : file.find("\r\n" + line, from);
+            CHECK(at != std::string::npos);
+            if (at == std::string::npos) continue;
+            std::string broken = file;
+            broken.replace(at + 2, line.size(), label + " = ???\r\n");
+            const Ini ini = parsed(broken);
+            for (int k = 0; k < kRouteKinds; ++k)
+                for (int o = 0; o < kRowCount; ++o)
+                    CHECK(ini.pos[k][o] == (isRow && k == kind && o == row ? def[k][o] : written[k][o]));
+            CHECK(ini.menuKey == (isKey ? kMenuKeyDefault : 0x24) && ini.noticeShown == (s != kIniSettings - 1));
+            CHECK(ini.found == kIniSettings - 1 && ini.notes.size() == 1);
+        }
+    }
+
+    // 40 wrong lines: 12 notes, and one that says there were more.
+    {
+        std::string many;
+        for (int i = 0; i < 40; ++i) many += "nonsense\r\n";
+        const Ini ini = parsed(many);
+        CHECK(int(ini.notes.size()) == kNotesMost + 1 && ini.notes.back() == "more lines were wrong: not listed");
+        CHECK(ini.notes[kNotesMost - 1] == "line 12: no '=' in \"nonsense\"");
+    }
+
+    // Menu Key: the names in any case, a code; a file without the line; and what names no key that can be used,
+    // nothing, auto, and the tabs' Q and E among them.
+    struct KeyLine { const char* value; int vk; };
+    const KeyLine keys[] = {{"home", 0x24}, {"HOME", 0x24}, {"pageup", 0x21}, {"PAGEDOWN", 0x22}, {"f11", kKeyF11},
+                            {"Scrolllock", 0x91}, {"insert", 0x2D}, {"0x4b", 0x4B}, {"0X4B", 0x4B}, {"0xA", 0x0A}};
+    for (const KeyLine& k : keys) {
+        const Ini ini = parsed(std::string("Menu Key = ") + k.value + "\r\n");
+        CHECK(ini.menuKey == k.vk && ini.found == 1 && ini.notes.empty());
+    }
+    {
+        const Ini ini = parsed("[Waypoint]\r\nShow Arrows = Off\r\n");
+        CHECK(ini.menuKey == kMenuKeyDefault && ini.found == 1 && ini.notes.empty());
+    }
+    for (const char* value : {"", "auto", "AUTO", "Enter", "0x0D", "F13", "banana", "0x100", "0x04B", "0xFF", "0x",
+                              "Esc", "0x51", "0x45", "Q", "e"}) {
+        const Ini ini = parsed(std::string("Menu Key = F5\nmenu key =") + value + "\n");
+        CHECK(ini.menuKey == kMenuKeyDefault && ini.found == 0 && ini.notes.size() == 1);
+    }
+    CHECK(parsed("Menu Key = auto\r\n").notes ==
+          std::vector<std::string>{"line 1: Menu Key = \"auto\" names no key that can be used: F11 is used"});
+    CHECK(parsed("Menu Key = 0x51\r\n").notes ==
+          std::vector<std::string>{"line 1: Menu Key = \"0x51\" names no key that can be used: F11 is used"});
+
+    // The section headers: a kind's section name in brackets, in any case, with spaces and tabs inside the brackets and
+    // around them.
+    for (const char* header : {"[Missions]", "[missions]", "[MISSIONS]", "[ Missions ]", "[\tmIsSiOnS\t]",
+                               "  [Missions]  ", "\t[Missions]\r"})
+        CHECK(readsAs(std::string(header) + "\nSize = 3.0\n", kRouteMission, kRowSize, 4, 1));
+    for (int k = 0; k < kRouteKinds; ++k) {
+        const std::string name = kKindNames[k].tab;
+        for (bool upper : {false, true}) {
+            CHECK(sectionNamed(kKindNames[k].header, std::strlen(kKindNames[k].header)) == k);
+            const std::string header = "[" + inCase(name, upper) + "]";
+            CHECK(sectionNamed(header.data(), header.size()) == k &&
+                  readsAs(header + "\nTilt = 10\n", k, kRowTilt, 2, 1));
+        }
+    }
+    // A line that starts with '[' and is no section: one note quoting it; the lines after it, up to the next line that
+    // starts with '[', skipped without notes, Menu Key's and the notice's too; then the next section is read.
+    for (const char* other : {"[Mission]", "[Waypoints]", "[Race]", "[Way point]", "[Missions", "[[Missions]]",
+                              "[Missions] x", "[Missions];", "[Missions]]", "[]", "[ ]", "[", "[Route Arrows]",
+                              "[Kerosene]"}) {
+        const Ini ini = parsed(std::string("[Races]\nTilt = 5\n") + other +
+                               "\nSize = 3.0\nnonsense\nColour = Teal\nMenu Key = Home\nKerosene Notice Shown = Yes\n"
+                               "[Missions]\nSize = 4.0\n");
+        CHECK(ini.notes == std::vector<std::string>{std::string("line 3: \"") + other + "\" is not a section"});
+        CHECK(ini.pos[kRouteRace][kRowTilt] == 1 && ini.pos[kRouteRace][kRowSize] == def[kRouteRace][kRowSize] &&
+              ini.pos[kRouteMission][kRowSize] == 6);
+        CHECK(std::equal(ini.pos[kRouteWaypoint], ini.pos[kRouteWaypoint] + kRowCount, def[kRouteWaypoint]));
+        CHECK(ini.menuKey == kMenuKeyDefault && !ini.noticeShown && ini.found == 2);
+        CHECK(sectionNamed(other, std::strlen(other)) == -1);
+    }
+    {  // two such lines in a row: a note each
+        const Ini ini = parsed("[a]\n[b]\nSize = 3.0\n[Waypoint]\nSize = 4.0\n");
+        CHECK(ini.notes ==
+              (std::vector<std::string>{"line 1: \"[a]\" is not a section", "line 2: \"[b]\" is not a section"}));
+        CHECK(ini.pos[kRouteWaypoint][kRowSize] == 6 && ini.found == 1);
+    }
+    // A row's line before any header: a note, and no kind's row changed; Menu Key and the notice are read there.
+    CHECK(parsed("Size = 3.0\n[Waypoint]\n").notes ==
+          std::vector<std::string>{"line 1: \"Size\" belongs under [Waypoint], [Missions] or [Races]"});
+    {
+        const Ini ini = parsed("; top\nsize = 3.0\nColour = Teal\nMenu Key = Home\nKerosene Notice Shown = Yes\n"
+                               "[Waypoint]\nTilt = 10\n");
+        CHECK(ini.notes ==
+              (std::vector<std::string>{"line 2: \"size\" belongs under [Waypoint], [Missions] or [Races]",
+                                        "line 3: \"Colour\" belongs under [Waypoint], [Missions] or [Races]"}));
+        int want[kRouteKinds][kRowCount];
+        std::memcpy(want, def, sizeof want);
+        want[kRouteWaypoint][kRowTilt] = 2;
+        CHECK(samePositions(ini.pos, want) && ini.menuKey == 0x24 && ini.noticeShown && ini.found == 3);
+    }
+    {  // Menu Key and the notice inside a kind's section
+        const Ini ini = parsed("[Races]\nSize = 3.0\nMenu Key = Home\nKerosene Notice Shown = Yes\nTilt = 10\n");
+        CHECK(ini.menuKey == 0x24 && ini.noticeShown && ini.pos[kRouteRace][kRowSize] == 4 &&
+              ini.pos[kRouteRace][kRowTilt] == 2);
+        CHECK(ini.found == 4 && ini.notes.empty());
+    }
+
+    // The file an earlier build wrote: Menu Key and the notice kept, every row at its default, and a note for each
+    // row's line up to the notes' limit; the same with Menu Key, the notice and a row changed in it.
+    {
+        const Ini old = parsed(kIni090);
+        CHECK(samePositions(old.pos, def) && old.menuKey == kMenuKeyDefault && !old.noticeShown && old.found == 2);
+        CHECK(int(old.notes.size()) == kNotesMost + 1 && old.notes.back() == "more lines were wrong: not listed");
+        CHECK(old.notes[0] == "line 11: \"Show Arrows\" belongs under [Waypoint], [Missions] or [Races]");
+        CHECK(old.notes[1] == "line 13: \"In Missions\" is not a setting");
+        std::string changed = kIni090;
+        for (const auto& swap : {std::make_pair("\nMenu Key = F11\r", "\nMenu Key = Home\r"),
+                                 std::make_pair("\nKerosene Notice Shown = No\r", "\nKerosene Notice Shown = Yes\r"),
+                                 std::make_pair("\nSize = 2.0\r", "\nSize = 4.0\r")}) {
+            const size_t at = changed.find(swap.first);
+            CHECK(at != std::string::npos);
+            if (at != std::string::npos) changed.replace(at, std::strlen(swap.first), swap.second);
+        }
+        const Ini c = parsed(changed);
+        CHECK(samePositions(c.pos, def) && c.menuKey == 0x24 && c.noticeShown && c.found == 2 &&
+              int(c.notes.size()) == kNotesMost + 1);
+    }
+
+    // Hostile lines: a very long one between brackets, '[' alone, "[]", ']' first, zero bytes in and around a header
+    // and a key, and a last line with no line end.
+    {
+        const Ini longHeader = parsed("[" + std::string(10000, 'M') + "]\nSize = 3.0\n");
+        CHECK(longHeader.notes.size() == 1 && longHeader.notes[0].size() < 140 &&
+              longHeader.notes[0].find("...") != std::string::npos);
+        CHECK(longHeader.found == 0 && samePositions(longHeader.pos, def));
+        const Ini open = parsed("[\nSize = 3.0\n[]\nTilt = 10\n");
+        CHECK(open.notes ==
+              (std::vector<std::string>{"line 1: \"[\" is not a section", "line 3: \"[]\" is not a section"}));
+        CHECK(samePositions(open.pos, def) && open.found == 0);
+        const Ini closeFirst = parsed("[Waypoint]\n]Size = 3.0\n]\nWaypoint]\n");
+        CHECK(closeFirst.notes == (std::vector<std::string>{"line 2: \"]Size\" is not a setting",
+                                                            "line 3: no '=' in \"]\"",
+                                                            "line 4: no '=' in \"Waypoint]\""}));
+        CHECK(samePositions(closeFirst.pos, def));
+        const Ini inName = parsed(bytes("[Way\0point]\nSize = 3.0\n"));
+        CHECK(inName.notes == std::vector<std::string>{"line 1: \"[Way?point]\" is not a section"} &&
+              samePositions(inName.pos, def));
+        const Ini after = parsed(bytes("[Missions]\0\nSize = 3.0\n"));
+        CHECK(after.notes == std::vector<std::string>{"line 1: \"[Missions]?\" is not a section"} &&
+              samePositions(after.pos, def));
+        const Ini before = parsed(bytes("[Missions]\n\0Size = 3.0\n"));
+        CHECK(before.notes == std::vector<std::string>{"line 2: \"?Size\" is not a setting"} &&
+              samePositions(before.pos, def));
+        CHECK(readsAs("[Races]\nSize = 3.0", kRouteRace, kRowSize, 4, 1) &&
+              readsAs("[Races]", kRouteRace, kRowSize, 2, 0));
+        CHECK(parsed("Tilt = 10\n[Races]").notes.size() == 1 && parsed("[Races]\nTilt = 10\n[x]").notes.size() == 1);
+    }
+
+    // Fuzz: random bytes, zeros and line ends and '=' and brackets among them; the default text with bytes changed; and
+    // random lines of the file's own kinds.
+    auto sane = [](const Ini& ini) {
+        bool ok = ini.notes.size() <= size_t(kNotesMost + 1) && ini.found >= 0 && ini.found <= kIniSettings;
+        for (int k = 0; k < kRouteKinds; ++k)
+            for (int r = 0; r < kRowCount; ++r) ok = ok && ini.pos[k][r] >= 0 && ini.pos[k][r] < kRows[r].count;
+        return ok && keyUsable(ini.menuKey);
+    };
+    const char special[] = {'\0', '\n', '\r', '=', ' ', '\t', ';', '[', ']', '.', '-', '+', '0', '5', 'x'};
+    Random fuzz{0x5EED0003};
+    for (int i = 0; i < 2000; ++i) {
+        std::string s(size_t(fuzz.below(600)), '\0');
+        for (char& c : s) c = fuzz.below(3) ? char(fuzz.below(256)) : special[fuzz.below(int(sizeof special))];
+        CHECK(sane(parsed(s)));
+    }
+    for (int i = 0; i < 2000; ++i) {
+        std::string s = text;
+        for (int k = 1 + fuzz.below(40); k > 0; --k) {
+            const size_t at = size_t(fuzz.below(int(s.size())));
+            s[at] = fuzz.below(2) ? char(fuzz.below(256)) : special[fuzz.below(int(sizeof special))];
+        }
+        CHECK(sane(parsed(s)));
+    }
+    const char* const pieces[] = {"[Waypoint]", "[missions]", " [ RACES ] ", "[x]", "[", "[]", "]", "Size = 3.0",
+                                  "Colour = Teal", "Colour = Blue", "Menu Key = Home", "Menu Key = Q",
+                                  "Kerosene Notice Shown = Yes", "nonsense", "", "; c", "Tilt = 10", "Spacing = 99"};
+    for (int i = 0; i < 2000; ++i) {
+        std::string s;
+        for (int k = fuzz.below(60); k > 0; --k)
+            s.append(pieces[fuzz.below(int(sizeof pieces / sizeof pieces[0]))]).append(fuzz.below(2) ? "\r\n" : "\n");
+        CHECK(sane(parsed(s)));
+    }
+}
+
+// The key the asking menu takes: none when nothing was pressed; every single key against the rule written out, with
+// ViceHook's own two drawn from nothing, its usual two and the key itself; the lowest of several; never a key that
+// cannot be the menu key, the tabs' Q and E among them; none while Shift, Ctrl, Alt or a Windows key is held, whichever
+// of their codes says so, and any other held key changes nothing. And a key as the menu shows it: a letter or a digit
+// by its character, any other as keyName.
+static void checkSoloAsk() {
+    using namespace solo;
+    bool hit[kKeyCodes] = {};
+    const bool none[kKeyCodes] = {};
+    auto askedKey = [&](const bool pressed[kKeyCodes], int console, int reload) {
+        return solo::askedKey(pressed, none, console, reload);
+    };
+    CHECK(askedKey(hit, 0, 0) == 0 && askedKey(hit, 0xC0, 0x2D) == 0);
+    {
+        bool f11[kKeyCodes] = {};
+        f11[kKeyF11] = true;
+        int modifiers = 0;
+        for (int vk = 0; vk < kKeyCodes; ++vk) {
+            bool down[kKeyCodes] = {};
+            down[vk] = true;
+            const bool modifier = (vk >= 0x10 && vk <= 0x12) || (vk >= 0xA0 && vk <= 0xA5) || vk == 0x5B || vk == 0x5C;
+            modifiers += modifier;
+            CHECK(solo::askedKey(f11, down, 0xC0, 0x2D) == (modifier ? 0 : kKeyF11));
+            if (modifier) CHECK(!keyUsable(vk));
+        }
+        CHECK(modifiers == 11);
+    }
+    for (int vk = 0; vk < kKeyCodes; ++vk) {
+        hit[vk] = true;
+        const int hooks[] = {0, 0xC0, 0x2D, vk};
+        for (int console : hooks)
+            for (int reload : hooks) {
+                const bool can = keyUsable(vk) && vk != console && vk != reload;
+                CHECK(askedKey(hit, console, reload) == (can ? vk : 0));
+            }
+        hit[vk] = false;
+    }
+    hit[kKeyF11] = hit[0x24] = true;  // F11 and Home: Home's code is the lower
+    CHECK(askedKey(hit, 0xC0, 0x2D) == 0x24 && askedKey(hit, 0x24, 0x2D) == kKeyF11);
+    CHECK(askedKey(hit, 0x24, kKeyF11) == 0);
+    hit[kKeyEnter] = hit[kKeyEsc] = hit[kKeyUp] = hit[0x01] = hit[0x10] = hit[kKeyPadB] = true;  // none of them usable
+    hit[kKeyQ] = hit[kKeyE] = hit[0xC8] = hit[0xC7] = true;
+    CHECK(askedKey(hit, 0xC0, 0x2D) == 0x24);
+    hit[kKeyF11] = hit[0x24] = false;
+    CHECK(askedKey(hit, 0xC0, 0x2D) == 0);
+    {  // Q and E alone: none; with F11, whose code is above both: F11
+        bool tabs[kKeyCodes] = {};
+        tabs[kKeyQ] = true;
+        CHECK(askedKey(tabs, 0xC0, 0x2D) == 0);
+        tabs[kKeyE] = true;
+        CHECK(askedKey(tabs, 0xC0, 0x2D) == 0);
+        tabs[kKeyF11] = true;
+        CHECK(askedKey(tabs, 0xC0, 0x2D) == kKeyF11 && kKeyF11 > kKeyQ && kKeyF11 > kKeyE);
+    }
+    std::fill(std::begin(hit), std::end(hit), true);
+    const int first = askedKey(hit, 0xC0, 0x2D);
+    CHECK(first == 0x07 && keyUsable(first));  // below it: no key, and the mouse's buttons
+
+    for (int vk = -1; vk <= kKeyCodes; ++vk) {
+        char shown[16] = "?", named[16] = "?";
+        keyShown(vk, shown, sizeof shown);
+        keyName(vk, named, sizeof named);
+        const bool letter = (vk >= 0x30 && vk <= 0x39) || (vk >= 0x41 && vk <= 0x5A);
+        if (letter) CHECK(shown[0] == char(vk) && shown[1] == 0);
+        else CHECK(std::strcmp(shown, named) == 0);
+    }
+    char shown[16];
+    keyShown(kKeyF11, shown, sizeof shown);
+    CHECK(std::strcmp(shown, "F11") == 0);
+    keyShown(0x4B, shown, sizeof shown);
+    CHECK(std::strcmp(shown, "K") == 0);
+    keyShown(0x60, shown, sizeof shown);
+    CHECK(std::strcmp(shown, "0x60") == 0);
+    keyShown(0, shown, sizeof shown);
+    CHECK(std::strcmp(shown, "none") == 0);
+    char tiny[1] = {'x'};
+    keyShown(0x4B, tiny, 0);
+    CHECK(tiny[0] == 'x');
+}
+
+// The keys: every name reads as its key in any case, and keyName gives the name back; every code written as 0x and two
+// hex digits (one, too, under 0x10) reads exactly when keyUsable allows it, and keyName of a key with no name reads back
+// as it; keyUsable refuses every key the design lists and nothing else; what parseKey refuses, auto, nothing and the
+// tabs' Q and E among it, which leaves F11; menuKeyFor: the table of DESIGN-091 section 6, Q and E taken for F11, and
+// every key against ViceHook's two keys drawn from a few, by the rule written out here.
+static void checkSoloKeys() {
+    using namespace solo;
+    struct Named { const char* name; int vk; };
+    const Named names[] = {{"F1", 0x70},       {"F2", 0x71},     {"F3", 0x72},       {"F4", 0x73},   {"F5", 0x74},
+                           {"F6", 0x75},       {"F7", 0x76},     {"F8", 0x77},       {"F9", 0x78},   {"F10", 0x79},
+                           {"F11", 0x7A},      {"F12", 0x7B},    {"Insert", 0x2D},   {"Delete", 0x2E}, {"Home", 0x24},
+                           {"End", 0x23},      {"PageUp", 0x21}, {"PageDown", 0x22}, {"Pause", 0x13}, {"ScrollLock", 0x91}};
+    CHECK(sizeof names / sizeof names[0] == sizeof kKeyNames / sizeof kKeyNames[0]);
+    char name[16];
+    for (const Named& n : names) {
+        for (const std::string& t : {std::string(n.name), inCase(n.name, true), inCase(n.name, false)}) {
+            int k = 1;
+            CHECK(parseKey(t.c_str(), &k) && k == n.vk);
+        }
+        keyName(n.vk, name, sizeof name);
+        CHECK(!std::strcmp(name, n.name) && keyUsable(n.vk));
+    }
+    int usable = 0;
+    for (int vk = 0; vk < kKeyCodes; ++vk) {
+        usable += keyUsable(vk);
+        char forms[4][16], t[16];
+        int count = 0;
+        snprintf(forms[count++], sizeof forms[0], "0x%02X", unsigned(vk));
+        snprintf(forms[count++], sizeof forms[0], "0x%02x", unsigned(vk));
+        snprintf(forms[count++], sizeof forms[0], "0X%02X", unsigned(vk));
+        if (vk < 0x10) snprintf(forms[count++], sizeof forms[0], "0x%X", unsigned(vk));
+        for (int i = 0; i < count; ++i) {
+            int k = 1;
+            const bool read = parseKey(forms[i], &k);
+            CHECK(read == keyUsable(vk) && k == (read ? vk : kMenuKeyDefault));
+        }
+        keyName(vk, name, sizeof name);
+        if (keyUsable(vk)) {
+            int k = 0;
+            CHECK(parseKey(name, &k) && k == vk);
+        }
+        if (std::none_of(std::begin(names), std::end(names), [vk](const Named& n) { return n.vk == vk; })) {
+            snprintf(t, sizeof t, "0x%02X", unsigned(vk));
+            CHECK(vk == 0 ? !std::strcmp(name, "none") : !std::strcmp(name, t));
+        }
+    }
+    keyName(kKeyCodes, name, sizeof name);
+    CHECK(!std::strcmp(name, "none"));
+    // The keys that are never usable (DESIGN-090 6.4): the menu's own, its tabs' Q and E (DESIGN-093 section 6) too,
+    // the mouse's buttons, Shift, Ctrl and Alt and each side's, the Windows keys, a pad's buttons, 0 and 0xFF; 52 codes
+    // in all.
+    std::vector<int> never = {0x26, 0x28, 0x25, 0x27, 0x0D, 0x1B, 0x08, 0x51, 0x45,
+                              0x10, 0x11, 0x12, 0x5B, 0x5C, 0x00, 0xFF};
+    for (int vk = 1; vk <= 6; ++vk) never.push_back(vk);
+    for (int vk = 0xA0; vk <= 0xA5; ++vk) never.push_back(vk);
+    for (int vk = 0xC3; vk <= 0xDA; ++vk) never.push_back(vk);
+    for (int vk : never) CHECK(!keyUsable(vk));
+    CHECK(never.size() == 52 && usable == kKeyCodes - 52 && !keyUsable(-1) && !keyUsable(kKeyCodes) && keyUsable(0x4B));
+    CHECK(kKeyQ == 0x51 && kKeyE == 0x45 && !keyUsable(kKeyQ) && !keyUsable(kKeyE));
+    CHECK(keyUsable(0x50) && keyUsable(0x52) && keyUsable(0x44) && keyUsable(0x46));  // their neighbours
+    for (int vk = 0x70; vk <= 0x7B; ++vk) CHECK(keyUsable(vk));
+
+    for (const char* t : {"auto", "AUTO", "Auto", "", "Enter", "0x0D", "F13", "F0", "banana", "0x100", "0x04B", "0x07A", "0x",
+                          "0xG1", "4B", "x4B", "0x4B ", " F7", "Esc", "Up", "0x51", "0x45", "0X51", "Q", "E", "q"}) {
+        int k = 5;
+        CHECK(!parseKey(t, &k) && k == kMenuKeyDefault);
+    }
+    int none = 5, f7 = 0;
+    CHECK(!parseKey(nullptr, &none) && none == kMenuKeyDefault && !parseKey("F7", nullptr));
+    CHECK(kMenuKeyDefault == kKeyF11 && kKeyF11 == 0x7A && parseKey("F7", &f7) && f7 == 0x76);
+
+    // menuKeyFor, the table of DESIGN-091 section 6 row by row: ViceHook's console on ` and its reload on Insert, then
+    // F11 one of them. A Menu Key that is not there, auto, banana or nothing reads as F11.
+    const int console = 0xC0, reload = 0x2D, f11 = 0x7A, home = 0x24;
+    bool refused = true;
+    for (const char* file : {"", "Menu Key = F11", "Menu Key = auto", "Menu Key = banana", "Menu Key ="}) {
+        refused = true;
+        CHECK(menuKeyFor(parsed(file).menuKey, console, reload, &refused) == f11 && !refused);
+        CHECK(menuKeyFor(parsed(file).menuKey, f11, reload, &refused) == 0 && refused);
+    }
+    CHECK(menuKeyFor(home, console, reload, &refused) == home && !refused);
+    CHECK(menuKeyFor(reload, console, reload, &refused) == f11 && refused);
+    CHECK(menuKeyFor(reload, reload, f11, &refused) == 0 && refused);
+    CHECK(menuKeyFor(home, console, reload, nullptr) == home && menuKeyFor(f11, console, f11, nullptr) == 0);
+    for (int tab : {kKeyQ, kKeyE}) {  // the tabs' keys name no menu key: F11, and not refused as ViceHook's
+        refused = true;
+        CHECK(menuKeyFor(tab, console, reload, &refused) == f11 && !refused);
+        CHECK(menuKeyFor(tab, tab, reload, &refused) == f11 && !refused);
+    }
+
+    // Every code, usable or not, against ViceHook's two keys drawn from none, `, Insert, F11 and the code itself, by the
+    // rule written out: a usable key that is not ViceHook's stands; else F11 unless F11 is ViceHook's, then none.
+    // refused: a usable key that is ViceHook's.
+    for (int want = -1; want <= kKeyCodes; ++want)
+        for (int c : {0, console, reload, f11, want})
+            for (int r : {0, console, reload, f11, want}) {
+                const bool usable = keyUsable(want), taken = want == c || want == r, f11Taken = c == f11 || r == f11;
+                const int rule = usable && !taken ? want : f11Taken ? 0 : f11;
+                refused = !(usable && taken);
+                CHECK(menuKeyFor(want, c, r, &refused) == rule && refused == (usable && taken));
+            }
+}
+
+// The controller's buttons: getPadState's word and the key handler's codes, each read as the eight buttons (their bits
+// and codes written out here as ViceHook's header and winuser.h give them, in PadButton's order); no button can be the
+// menu key; the stories of a watch over the open menu's frames, the bumpers' among them; and a random walk of 100,000
+// frames against a reference kept as eight plain bools.
+static void checkSoloPad() {
+    using namespace solo;
+    // D-pad up, down, left, right, A, B, the left bumper and the right bumper.
+    const unsigned bits[] = {0x0001, 0x0002, 0x0004, 0x0008, 0x1000, 0x2000, 0x0100, 0x0200};
+    const int codes[] = {0xCB, 0xCC, 0xCD, 0xCE, 0xC3, 0xC4, 0xC8, 0xC7};
+    const int buttons = int(sizeof bits / sizeof bits[0]);
+    CHECK(kPadButtons == buttons && kPadAll == 0xFFu && sizeof codes / sizeof codes[0] == size_t(buttons));
+    CHECK(kPadLB == 6 && kPadRB == 7 && kPadCodes[kPadLB].key == 0xC8 && kPadCodes[kPadLB].bit == 0x0100 &&
+          kPadCodes[kPadRB].key == 0xC7 && kPadCodes[kPadRB].bit == 0x0200);
+    for (unsigned word = 0; word < 0x10000; ++word) {
+        unsigned want = 0;
+        for (int b = 0; b < buttons; ++b)
+            if (word & bits[b]) want |= 1u << b;
+        CHECK(padFromButtons(word) == want);
+    }
+    unsigned others = 0xFFFF;
+    for (unsigned bit : bits) others &= ~bit;
+    for (unsigned bit = 1; bit < 0x10000; bit <<= 1)
+        if (bit & others) CHECK(padFromButtons(bit) == 0);
+    CHECK(padFromButtons(others) == 0 && padFromButtons(0xFFFF0000u) == 0 && padFromButtons(0xFFFFFFFFu) == kPadAll);
+    CHECK(padFromButtons(0x0100) == 1u << kPadLB && padFromButtons(0x0200) == 1u << kPadRB);
+
+    bool down[kKeyCodes] = {};
+    for (int code = 0; code < kKeyCodes; ++code) {
+        down[code] = true;
+        unsigned want = 0;
+        for (int b = 0; b < buttons; ++b)
+            if (code == codes[b]) want = 1u << b;
+        CHECK(padFromKeys(down) == want);
+        down[code] = false;
+    }
+    for (int code : codes) down[code] = true;
+    CHECK(padFromKeys(down) == kPadAll);
+
+    for (int b = 0; b < kPadButtons; ++b) CHECK(!keyUsable(kPadCodes[b].key));
+    CHECK(kKeyPadB == 0xC4 && int(kPadUp) == int(kNavUp) && int(kPadDown) == int(kNavDown) &&
+          int(kPadLeft) == int(kNavLeft) && int(kPadRight) == int(kNavRight));
+
+    const unsigned up = 1u << kPadUp, dDown = 1u << kPadDown, right = 1u << kPadRight, a = 1u << kPadA, b = 1u << kPadB;
+    const unsigned lb = 1u << kPadLB, rb = 1u << kPadRB;
+    {  // (1) A held from a new watch's first frame for 500 frames: no press; up for a frame; down: A once, and no more
+       // while it is held
+        PadWatch w;
+        unsigned got = 0;
+        for (int f = 0; f < 500; ++f) got |= padPresses(w, true, a);
+        CHECK(got == 0 && padPresses(w, true, 0) == 0 && padPresses(w, true, a) == a);
+        for (int f = 0; f < 100; ++f) got |= padPresses(w, true, a);
+        CHECK(got == 0);
+    }
+    {  // (2) Right held for five frames from an idle watch: one press, in the first
+        PadWatch w;
+        padPresses(w, true, 0);
+        std::vector<unsigned> got;
+        for (int f = 0; f < 5; ++f) got.push_back(padPresses(w, true, right));
+        CHECK(got == (std::vector<unsigned>{right, 0, 0, 0, 0}));
+    }
+    {  // (3) Up and A down in one frame: both; A let go with Up held: nothing; A again: A alone
+        PadWatch w;
+        padPresses(w, true, 0);
+        CHECK(padPresses(w, true, up | a) == (up | a) && padPresses(w, true, up) == 0 && padPresses(w, true, up | a) == a);
+    }
+    {  // (4) from an idle watch, Down held over ten unseen frames and a hundred seen ones: nothing; let go and pressed:
+       // once
+        PadWatch w;
+        padPresses(w, true, 0);
+        unsigned got = 0;
+        for (int f = 0; f < 10; ++f) got |= padPresses(w, false, dDown);
+        for (int f = 0; f < 100; ++f) got |= padPresses(w, true, dDown);
+        CHECK(got == 0 && padPresses(w, true, 0) == 0 && padPresses(w, true, dDown) == dDown && padPresses(w, true, dDown) == 0);
+    }
+    {  // (5) B, seen up, goes down while unseen: nothing then, nothing when seen again; let go and pressed: once
+        PadWatch w;
+        CHECK(padPresses(w, true, 0) == 0 && padPresses(w, false, b) == 0 && padPresses(w, true, b) == 0);
+        CHECK(padPresses(w, true, 0) == 0 && padPresses(w, true, b) == b);
+    }
+    {  // (6) bits above kPadAll in held: the same answers as without them, and the watch never keeps one
+        Random rnd{0x5EED0005};
+        PadWatch w, plain;
+        for (int f = 0; f < 1000; ++f) {
+            const bool seen = rnd.below(4) != 0;
+            const unsigned held = rnd.next() & kPadAll, above = rnd.next() & ~kPadAll;
+            CHECK(padPresses(w, seen, held | above) == padPresses(plain, seen, held) && w.was == plain.was &&
+                  (w.was & ~kPadAll) == 0);
+        }
+    }
+    {  // (7) a new watch is one after an unseen frame: every button down
+        PadWatch fresh, after;
+        padPresses(after, true, a);
+        padPresses(after, false, 0);
+        CHECK(fresh.was == after.was && fresh.was == kPadAll);
+    }
+    {  // (8) the bumpers: each a press once, held no more; held as the menu opens, nothing until let go; both at once
+        PadWatch w;
+        padPresses(w, true, 0);
+        CHECK(padPresses(w, true, lb) == lb && padPresses(w, true, lb) == 0 && padPresses(w, true, 0) == 0);
+        CHECK(padPresses(w, true, rb) == rb && padPresses(w, true, rb) == 0 && padPresses(w, true, lb | rb) == lb);
+        PadWatch opened;
+        CHECK(padPresses(opened, true, rb) == 0 && padPresses(opened, true, 0) == 0 &&
+              padPresses(opened, true, rb) == rb);
+        CHECK(padPresses(opened, false, lb) == 0 && padPresses(opened, true, lb) == 0);
+    }
+
+    // A random walk: each frame seen or not and a random word held, against eight plain bools, each "down at the last
+    // frame the pad counted in", all down at the start and after a frame it did not count in.
+    Random rnd{0x5EED0006};
+    PadWatch w;
+    bool wasDown[8] = {true, true, true, true, true, true, true, true};
+    for (int f = 0; f < 100000; ++f) {
+        const bool seen = rnd.below(3) != 0;
+        const unsigned held = rnd.next();
+        unsigned want = 0;
+        for (int k = 0; k < 8; ++k) {
+            const bool isDown = (held >> k & 1) != 0;
+            if (seen && isDown && !wasDown[k]) want |= 1u << k;
+            wasDown[k] = !seen || isDown;
+        }
+        CHECK(padPresses(w, seen, held) == want);
+    }
+}
+
+// What the menu names: the input used last from (pad last, pad kind) for every kind from -1 to 4, the keyboard whatever
+// the kind until a pad's press, then a PlayStation pad's names for kind 2 alone and an Xbox pad's for any other; every
+// text of DESIGN-093 section 7's table, written out here, for each input on an arrow tab, on About and while asking (on
+// either); the %s in each, one in the keyboard's arrow tab's and About's lines and none in any other, and no other '%';
+// none says "switch"; and the keyboard's two lines with a key's name put in.
+static void checkSoloNames() {
+    using namespace solo;
+    for (int kind = -1; kind <= 4; ++kind) {
+        CHECK(inputUsed(false, kind) == kInputKeyboard);
+        CHECK(inputUsed(true, kind) == (kind == 2 ? kInputPlayStation : kInputXbox));
+    }
+    CHECK(kPadKindPlayStation == 2 && kInputs == 3);
+    struct Want { Input input; const char *before, *after, *arrows, *about, *asking; };
+    const Want table[] = {
+        {kInputKeyboard, "Q", "E", "Arrows: move, change   %s/Esc: close", "Enter: set a new key   %s/Esc: close",
+         "Press the new key   Esc: cancel"},
+        {kInputXbox, "LB", "RB", "D-pad: move, change   B: close", "A: set a new key   B: close",
+         "Press the new key on the keyboard   B: cancel"},
+        {kInputPlayStation, "L1", "R1", "D-pad: move, change   Circle: close", "Cross: set a new key   Circle: close",
+         "Press the new key on the keyboard   Circle: cancel"},
+    };
+    auto count = [](const std::string& s, const std::string& what) {
+        int n = 0;
+        for (size_t at = s.find(what); at != std::string::npos; at = s.find(what, at + 1)) ++n;
+        return n;
+    };
+    for (const Want& w : table) {
+        for (bool about : {false, true}) {
+            const MenuNames n = menuNames(w.input, about, false), asking = menuNames(w.input, about, true);
+            CHECK(!std::strcmp(n.before, w.before) && !std::strcmp(n.after, w.after) &&
+                  !std::strcmp(n.bottom, about ? w.about : w.arrows));
+            CHECK(!std::strcmp(asking.before, w.before) && !std::strcmp(asking.after, w.after) &&
+                  !std::strcmp(asking.bottom, w.asking));
+        }
+        const InputTexts& t = kInputTexts[w.input];
+        for (const char* s : {t.before, t.after, t.arrows, t.about, t.asking}) {
+            const bool named = w.input == kInputKeyboard && (s == t.arrows || s == t.about);
+            CHECK(count(s, "%s") == (named ? 1 : 0) && count(s, "%") == count(s, "%s") && count(s, "switch") == 0);
+            CHECK(asciiText(s) && *s);
+        }
+    }
+    const MenuNames none = menuNames(kInputs, true, false);
+    CHECK(!std::strcmp(none.before, "Q") && !std::strcmp(none.bottom, "Enter: set a new key   %s/Esc: close"));
+    char line[96];
+    snprintf(line, sizeof line, menuNames(kInputKeyboard, false, false).bottom, "F11");
+    CHECK(!std::strcmp(line, "Arrows: move, change   F11/Esc: close"));
+    snprintf(line, sizeof line, menuNames(kInputKeyboard, true, false).bottom, "End");
+    CHECK(!std::strcmp(line, "Enter: set a new key   End/Esc: close"));
+}
+
+// One kind's values from its rows' positions, as the plugin's setters store them.
+static solo::Settings settingsOf(const int pos[solo::kRowCount]) {
+    using namespace solo;
+    Settings s;
+    s.arrows = pos[kRowArrows] != 0;
+    s.colour = pos[kRowColour];
+    s.size = float(rowNumber(kRowSize, pos[kRowSize]));
+    s.tilt = int(rowNumber(kRowTilt, pos[kRowTilt]));
+    s.pulse = pos[kRowPulse];
+    s.reach = int(rowNumber(kRowDistance, pos[kRowDistance]));
+    s.spacing = int(rowNumber(kRowSpacing, pos[kRowSpacing]));
+    s.lane = pos[kRowLane];
+    s.hints = pos[kRowHints] != 0;
+    s.vehicleOnly = pos[kRowVehicleOnly] != 0;
+    s.fadeStopped = pos[kRowFadeStopped] != 0;
+    return s;
+}
+
+// A change of the kind of route followed: Settings{} is the waypoint's route's defaults, and a mission's and a race's
+// differ from it only in Colour; between equal values nothing is marked; for each single row of each kind changed to
+// each of its positions: another Size or Spacing lays the arrows again, another Tilt poses them anew, another Colour
+// sets the chevron kind, any other row marks nothing, both ways; 20,000 random pairs mark each of the three exactly
+// when its rows differ. Then whether any kind's Show Arrows is on, for all eight ways the three can be.
+static void checkSoloMarks() {
+    using namespace solo;
+    int def[kRouteKinds][kRowCount];
+    defaultPositions(def);
+    auto sameSettings = [](const Settings& a, const Settings& b) {
+        return a.arrows == b.arrows && a.colour == b.colour && a.size == b.size && a.tilt == b.tilt &&
+               a.pulse == b.pulse && a.reach == b.reach && a.spacing == b.spacing && a.lane == b.lane &&
+               a.hints == b.hints && a.vehicleOnly == b.vehicleOnly && a.fadeStopped == b.fadeStopped;
+    };
+    Settings raceDefaults{};
+    raceDefaults.colour = probe::kIconPresetGame;
+    CHECK(sameSettings(settingsOf(def[kRouteWaypoint]), Settings{}));
+    CHECK(sameSettings(settingsOf(def[kRouteMission]), raceDefaults) &&
+          sameSettings(settingsOf(def[kRouteRace]), raceDefaults));
+    auto marks = [](const Settings& was, const Settings& now, bool lay, bool pose, bool colour) {
+        const Marks m = marksBetween(was, now);
+        return m.layAgain == lay && m.poseAgain == pose && m.colour == colour;
+    };
+    for (int k = 0; k < kRouteKinds; ++k) CHECK(marks(settingsOf(def[k]), settingsOf(def[k]), false, false, false));
+    CHECK(marks(settingsOf(def[kRouteWaypoint]), settingsOf(def[kRouteMission]), false, false, true));
+    CHECK(marks(settingsOf(def[kRouteMission]), settingsOf(def[kRouteRace]), false, false, false));
+    for (int k = 0; k < kRouteKinds; ++k)
+        for (int r = 0; r < kRowCount; ++r)
+            for (int p = 0; p < kRows[r].count; ++p) {
+                int pos[kRowCount];
+                std::copy(def[k], def[k] + kRowCount, pos);
+                pos[r] = p;
+                const bool differs = p != def[k][r];
+                const bool lay = differs && (r == kRowSize || r == kRowSpacing), pose = differs && r == kRowTilt;
+                const bool colour = differs && r == kRowColour;
+                CHECK(marks(settingsOf(def[k]), settingsOf(pos), lay, pose, colour));
+                CHECK(marks(settingsOf(pos), settingsOf(def[k]), lay, pose, colour));
+            }
+    Random rnd{0x5EED0007};
+    for (int i = 0; i < 20000; ++i) {
+        int a[kRowCount], b[kRowCount];
+        for (int r = 0; r < kRowCount; ++r) {
+            a[r] = rnd.below(kRows[r].count);
+            b[r] = rnd.below(2) ? a[r] : rnd.below(kRows[r].count);
+        }
+        const bool lay = a[kRowSize] != b[kRowSize] || a[kRowSpacing] != b[kRowSpacing];
+        CHECK(marks(settingsOf(a), settingsOf(b), lay, a[kRowTilt] != b[kRowTilt], a[kRowColour] != b[kRowColour]));
+    }
+
+    for (unsigned on = 0; on < 8; ++on) {
+        Settings sets[kRouteKinds];
+        for (int k = 0; k < kRouteKinds; ++k) sets[k].arrows = (on >> k & 1) != 0;
+        CHECK(anyArrowsOn(sets) == (on != 0));
+    }
+}
+
+// The notice: noclipNotice in every case against the rule written out here, and the cases by name; the ini's line, read
+// as shown or not, what it refuses with its note, and the later of two lines.
+static void checkSoloNotice() {
+    using namespace solo;
+    for (bool beside : {false, true})
+        for (bool before : {false, true})
+            for (bool remember : {false, true})
+                for (int key = -1; key <= 256; ++key) {
+                    const Notice want = !beside || key != 0x7A ? Notice::None : before || !remember ? Notice::Log : Notice::Show;
+                    CHECK(noclipNotice(beside, key, before, remember) == want);
+                }
+    CHECK(noclipNotice(true, kKeyF11, false, true) == Notice::Show);   // Kerosene.asi beside it, F11, the first time
+    CHECK(noclipNotice(true, kKeyF11, true, true) == Notice::Log);     // shown before
+    CHECK(noclipNotice(true, kKeyF11, false, false) == Notice::Log);   // RouteArrows.ini could not be read
+    CHECK(noclipNotice(false, kKeyF11, false, true) == Notice::None);  // no Kerosene.asi
+    CHECK(noclipNotice(true, 0x24, false, true) == Notice::None && noclipNotice(true, 0, false, true) == Notice::None);
+
+    CHECK(!std::strcmp(kNoticeLabel, "Kerosene Notice Shown"));
+    for (const char* yes : {"Yes", "yes", "YES", "true", "1"}) {
+        const Ini ini = parsed(std::string("Kerosene Notice Shown = ") + yes + "\r\n");
+        CHECK(ini.noticeShown && ini.found == 1 && ini.notes.empty());
+    }
+    for (const char* no : {"No", "no", "false", "0"}) {
+        const Ini ini = parsed(std::string("Kerosene Notice Shown = Yes\nkerosene notice shown = ") + no + "\r\n");
+        CHECK(!ini.noticeShown && ini.found == 1 && ini.notes.empty());
+    }
+    for (const char* wrong : {"maybe", "", "On"}) {
+        const Ini ini = parsed(std::string("Kerosene Notice Shown = Yes\nKerosene Notice Shown = ") + wrong + "\n");
+        CHECK(!ini.noticeShown && ini.found == 0 && ini.notes.size() == 1);
+    }
+    CHECK(parsed("Kerosene Notice Shown = maybe").notes ==
+          std::vector<std::string>{"line 1: Kerosene Notice Shown = \"maybe\" is neither Yes nor No: No is used"});
+    CHECK(parsed("Kerosene Notice Shown = No\nKerosene Notice Shown = Yes").noticeShown);
+}
+
+// One wrap: no more than maxLines lines, each within maxChars (and its buffer), none empty or with a space at either end;
+// the text's characters but its spaces kept in order, all of them when it fitted, else a start of them and "..." at the
+// end of the last line. joined: the lines joined by spaces. Returns whether it all fitted.
+static bool checkWrap(const char* s, size_t maxChars, int maxLines, std::string* joined = nullptr) {
+    char out[8][solo::kWrapChars];
+    const int n = solo::wrapText(s, maxChars, maxLines, out);
+    CHECK(n >= 0 && n <= maxLines && n <= 8);
+    std::string all, bare, kept;
+    for (int i = 0; i < n && i < 8; ++i) {
+        const size_t len = std::strlen(out[i]);
+        CHECK(len > 0 && len <= maxChars && len < solo::kWrapChars && out[i][0] != ' ' && out[i][len - 1] != ' ');
+        if (i) all += ' ';
+        all += out[i];
+    }
+    if (joined) *joined = all;
+    for (const char* c = s; *c; ++c)
+        if (*c != ' ') bare += *c;
+    for (char c : all)
+        if (c != ' ') kept += c;
+    if (kept == bare) return true;
+    CHECK(n == maxLines && kept.size() >= 3 && kept.compare(kept.size() - 3, 3, "...") == 0);
+    if (kept.size() >= 3) kept.resize(kept.size() - 3);
+    CHECK(bare.compare(0, kept.size(), kept) == 0);
+    return false;
+}
+
+// The timers: a held key's steps, the linger after the menu closes, the guard's faults, when the ini is saved; and the
+// State line's wrap, for every State text there is today and for longer ones.
+static void checkSoloTimers() {
+    using namespace solo;
+    const double frame = 1.0 / 60;
+    {  // a press let go within one frame is one step
+        Hold h;
+        int steps = holdStep(h, true, false, 0.0);
+        for (int f = 1; f < 60; ++f) steps += holdStep(h, false, false, f * frame);
+        CHECK(steps == 1);
+    }
+    {  // held for a second at 60 frames a second: 9 or 10 steps, the second at least kRepeatAfter after the first
+        Hold h;
+        std::vector<double> at;
+        for (int f = 0; f < 60; ++f)
+            if (holdStep(h, f == 0, true, f * frame)) at.push_back(f * frame);
+        CHECK((at.size() == 9 || at.size() == 10) && at[0] == 0.0 && at.size() >= 2 && at[1] >= kRepeatAfter - 1e-9);
+        for (size_t i = 2; i < at.size(); ++i) CHECK(at[i] - at[i - 1] >= kRepeatEvery - 1e-9);
+    }
+    {  // at 10 frames a second, one step a frame at most; after a long frame, one step and the next kRepeatEvery on
+        Hold h;
+        int steps = 0;
+        for (int f = 0; f < 50; ++f) steps += holdStep(h, f == 0, true, f * 0.1);
+        CHECK(steps <= 50 && steps >= 40);
+        Hold g;
+        CHECK(holdStep(g, true, true, 0.0) && holdStep(g, false, true, 1.0) && !holdStep(g, false, true, 1.0 + kRepeatEvery / 2));
+        CHECK(holdStep(g, false, true, 1.0 + kRepeatEvery));
+    }
+    {  // down with no press: no step in 5 s
+        Hold h;
+        int steps = 0;
+        for (int f = 0; f < 300; ++f) steps += holdStep(h, false, true, f * frame);
+        CHECK(steps == 0);
+    }
+    {  // let go and pressed again: a step at once
+        Hold h;
+        CHECK(holdStep(h, true, true, 0.0) && !holdStep(h, false, true, 0.2) && !holdStep(h, false, false, 0.3));
+        CHECK(holdStep(h, true, true, 0.35) && !holdStep(h, false, true, 0.36) && !holdStep(h, false, false, 0.5));
+        CHECK(!holdStep(h, false, true, 0.9));  // down again with no press since it was let go
+    }
+
+    {  // none started
+        Linger l;
+        CHECK(!lingerStep(l, false, 0.0) && !lingerStep(l, true, 1.0));
+    }
+    {  // the key let go at the close: kLingerAfter more
+        Linger l;
+        lingerStart(l, kKeyEsc, 10.0);
+        CHECK(lingerStep(l, false, 10.0) && lingerStep(l, false, 10.24) && !lingerStep(l, false, 10.26));
+        CHECK(!lingerStep(l, true, 10.3));  // forgotten
+    }
+    {  // held 0.5 s: to 0.75 s and not after (its last frame held at 0.5 s)
+        Linger l;
+        lingerStart(l, kKeyEsc, 10.0);
+        bool before = true, after = false;
+        for (int f = 0; f < 120; ++f) {
+            const double t = 10.0 + f * frame;
+            const bool kept = lingerStep(l, t <= 10.5 + frame / 2, t);
+            if (t < 10.74) before = before && kept;
+            if (t > 10.76) after = after || kept;
+        }
+        CHECK(before && !after);
+    }
+    {  // held for good: up to kLingerMost, and not from kLingerMost + kLingerAfter
+        Linger l;
+        lingerStart(l, kKeyBack, 10.0);
+        bool before = true, after = false;
+        for (int f = 0; f < 300; ++f) {
+            const double t = 10.0 + f * frame;
+            const bool kept = lingerStep(l, true, t);
+            if (t < 12.0) before = before && kept;
+            if (t >= 12.25) after = after || kept;
+        }
+        CHECK(before && !after);
+    }
+    {  // the clock running back
+        Linger l;
+        lingerStart(l, kKeyEsc, 10.0);
+        CHECK(!lingerStep(l, true, 9.9) && !lingerStep(l, true, 10.0));
+    }
+
+    {
+        Faults f;
+        CHECK(!faultStep(f, 0) && !faultStep(f, 10) && faultStep(f, 20));
+        Faults g;
+        CHECK(!faultStep(g, 0) && !faultStep(g, 20) && !faultStep(g, 40) && faultStep(g, 45));
+        Faults h;
+        CHECK(!faultStep(h, 0) && !faultStep(h, 15) && faultStep(h, kFaultWindow));
+        Faults k;
+        CHECK(!faultStep(k, 0) && !faultStep(k, 100) && !faultStep(k, 200) && !faultStep(k, 300) && !faultStep(k, 400));
+    }
+
+    CHECK(!saveDue(false, false, 5.0) && !saveDue(false, true, 5.0) && saveDue(true, false, 0.0) && saveDue(true, true, 5.0));
+    CHECK(!saveDue(true, true, 0.0) && !saveDue(true, true, kSaveAfter - 0.001) && saveDue(true, true, kSaveAfter));
+
+    // Every State text there is (stateText; the longest numbers: kArrowMost arrows, kNearMost hints), the arrows' with
+    // each kind's route named first (DESIGN-093 section 8).
+    std::vector<std::string> states = {"Starting", "Blocked: wrong game build", "Blocked: game base not found",
+                                       "Blocked: native missing", "Waiting for the game",
+                                       "Not started: a call into the game's icons failed earlier: not tried again until the game restarts",
+                                       "Not started: the game's icon code is not the one this was written for", "Off"};
+    for (const char* colour : {"", " (in the race's pink: see the log)", " (colour not changed: see the log)"}) {
+        for (const char* why : {"on foot", "stopped"}) states.push_back(std::string("Hidden: ") + why + colour);
+        states.push_back(std::string("Waiting for a route") + colour);
+        for (const solo::KindNames& kind : solo::kKindNames)
+            for (const char* count : {"70 arrows", "70 arrows, 26 hints"}) {
+                const std::string shown = std::string(kind.route) + " route: " + count;
+                states.push_back(shown + ", the game has no chevron to spare" + colour);
+                states.push_back(shown + colour);
+            }
+    }
+    std::string longText, oneWord(70, 'w');
+    while (longText.size() < 300) longText += "the arrows lie along the route ahead and fade as you pass them ";
+    longText.resize(300);
+    longText.back() = 'x';
+    for (const std::string& s : states) {
+        std::string joined;
+        CHECK(checkWrap(s.c_str(), 52, 2, &joined) && joined == s);
+    }
+    CHECK(!checkWrap(longText.c_str(), 52, 2));
+    std::vector<std::string> all = states;
+    all.push_back(longText);
+    all.push_back(oneWord);
+    all.push_back("  spaces  around   and   between  ");
+    all.push_back(oneWord + " " + oneWord + " end");
+    for (const std::string& s : all)
+        for (size_t width = 4; width < kWrapChars + 4; ++width)
+            for (int most = 1; most <= 4; ++most) checkWrap(s.c_str(), width, most);
+    char out[2][kWrapChars];
+    CHECK(wrapText("", 52, 2, out) == 0 && wrapText(nullptr, 52, 2, out) == 0 && wrapText("text", 52, 0, out) == 0);
+    CHECK(wrapText("   ", 52, 2, out) == 0 && wrapText("text", 0, 2, out) == 0);
+}
+
 int main() {
     using namespace probe;
 
@@ -3419,7 +4979,7 @@ int main() {
     // drives with chevrons that come at once and ones that come slowly, at the least and the default reach, the
     // turn-off ahead and the route's end, the Distance row at its most, the ways the route moves or goes, the domino,
     // Calm, the tidy rule, the aims and the arrows held closely, at each of kSpacings, each with the arrows going at
-    // the car's origin (nose 0) and at the nose the add-on takes when the game gives no box; then the nose itself, also
+    // the car's origin (nose 0) and at the nose the plugin takes when the game gives no box; then the nose itself, also
     // the longest car's, at those sizes; landing on another, and the time between steps.
     checkLine();
     // The chevron's pose (rise along, rise to the right) at each tilt: level; sloping along; across; both; each clamped,
@@ -3472,7 +5032,7 @@ int main() {
     checkTimeStep(kNose);
 
     // The smoothed line: smoothLine and keepBehind, its steadiness as the route's head is cut, and a drive through a
-    // corner and an S bend at each of kSpacings with the line made as the add-on makes it.
+    // corner and an S bend at each of kSpacings with the line made as the plugin makes it.
     checkSmooth();
     checkKeepBehind();
     checkSmoothSteady();
@@ -3496,7 +5056,7 @@ int main() {
 
     // Hints: the stretch and the step, and where the stretch begins at the least reach; then, at each of kSpacings, the
     // hints with the car standing, the stretch gone, moved nearer a little and a lot, cut short by the line ahead, beside
-    // the line ahead, and on a drive with the stretch looked for every step and as often as the add-on looks; then a way
+    // the line ahead, and on a drive with the stretch looked for every step and as often as the plugin looks; then a way
     // back so near that kNearMost is the limit.
     checkNearLine();
     checkNearReach();
@@ -3532,6 +5092,21 @@ int main() {
     checkIdle();
     for (float spacing : kSpacings) checkNotWanted(spacing);
     checkPresets();
+
+    // The menu and its settings: the kinds of route, the rows and their values, the menu and its tabs, RouteArrows.ini,
+    // the menu key, the controller's buttons, what the menu names for the input used last, what a change of the kind of
+    // route followed marks, the notice to players who also run Kerosene, and the timers with the State line's wrap.
+    checkSoloRows();
+    checkSoloValues();
+    checkSoloMenu();
+    checkSoloIni();
+    checkSoloKeys();
+    checkSoloAsk();
+    checkSoloPad();
+    checkSoloNames();
+    checkSoloMarks();
+    checkSoloNotice();
+    checkSoloTimers();
 
     if (g_fails) {
         std::printf("FAILED %d of %d checks%s\n", g_fails, g_checks, g_fails > 50 ? " (the first 50 listed)" : "");

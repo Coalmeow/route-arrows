@@ -5,7 +5,7 @@ __pycache__/
 # This machine's paths for build.sh
 /build.local.sh
 
-# Working notes, old versions and tools that are not part of the add-on
+# Working notes, old versions and tools that are not part of the plugin
 /briefs/
 /previous/
 /tools/

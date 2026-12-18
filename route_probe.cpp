@@ -1,14 +1,14 @@
-// Route Arrows (RouteArrows.asi): a Kerosene add-on that keeps the game's own race chevrons lying on the road along the
+// Route Arrows (RouteArrows.asi): a ViceHook plugin that keeps the game's own race chevrons lying on the road along the
 // GPS route ahead as you drive, with dimmer ones where a later part of the route passes nearby, and logs what they do.
-// For one game build only (GTA VI Xbox Series 1794606036). Its settings are the rows of Addons > Route Arrows, which
-// Kerosene keeps between sessions. All game work happens in the tick, but for taking away arrows still out when
-// Kerosene starts the add-on again (init) or stops it (shutdown), and hiding them when it is freed with no shutdown
-// (DllMain): row callbacks and events only store a value or mark what the tick has to do.
+// For one game build only (GTA VI Xbox Series 1794606036). Its own script (solo.inc) ticks it every frame and draws its
+// menu, whose tabs hold each kind of route's settings, kept in RouteArrows.ini. All game work happens in the tick, but
+// for hiding arrows that are still out when the plugin is freed (DllMain) and taking them away when the guard stops it
+// after faults: the rows' setters only store a value or mark what the tick has to do.
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
-#include "kerosene_addon.h"
 #include "nativecaller.h"  // ViceHook SDK: vh::invoke, nativeExists, getGameBase, getGameVersion
 #include "probe_core.h"
+#include "solo_core.h"
 
 #include <algorithm>
 #include <cmath>
@@ -31,7 +31,7 @@ namespace {
 
 // ---- this game build ------------------------------------------------------------------------------------------------
 constexpr uint32_t kBuild = 1794606036u;
-constexpr char kVersion[] = "0.8.0";  // the menu's and the log banner's
+constexpr char kVersion[] = "0.9.0";  // the menu's and the log banner's
 constexpr uintptr_t kGpsPtrRva = 0x7BC7E88, kGpsManagerRva = 0x7457D40;
 // Slot array pointer in the GPS manager; point count and points (x, y, z, w floats) in a slot; the byte that says how
 // the game plans the slot's route: kGpsThroughPoints, through a list of points, is a race's (its checkpoints).
@@ -68,7 +68,6 @@ const NativeId kSizeNatives[S_COUNT] = {
 };
 
 // ---- state ------------------------------------------------------------------------------------------------------------
-const KeroseneApiV1* g_api = nullptr;
 HMODULE g_module = nullptr;
 FILE* g_log = nullptr;
 double g_qpcToSec = 0;
@@ -77,57 +76,34 @@ double g_prevTick = 0, g_tickInterval = 0;  // when the last tick began, and the
 
 int g_guard = 0;  // 0 not run yet, 1 passed, -1 failed
 char g_blockReason[48];
-// The game holds our chevron kind in its table of kinds: seen once per run of the add-on, after the guards. Until then
-// nothing of the route arrows starts. At a cold start of the game the add-on may tick before the game has loaded its
+// The game holds our chevron kind in its table of kinds: seen once per run of the plugin, after the guards. Until then
+// nothing of the route arrows starts. At a cold start of the game the plugin may tick before the game has loaded its
 // icon kinds, and arrows started then would keep the race's pink for the whole run.
 bool g_iconsSeen = false;
 double g_guardAt = 0;  // when the guards passed
 
-// The Lane Changes row's choices, in its order: what the arrows do when the car changes lanes. Nudge Me Over bends the
-// line of arrows towards the car over the stretch nearest it, so that the first few lead from it onto the route
-// (probe::nudgeStep, probe::nudgeLine); with each of the first two the arrows slide as a domino when their line moves
-// (probe::kSlideDomino), with Calm after a wait and slower (probe::kSlideCalm). A saved choice is kept by its number.
-enum LaneChoice { kLaneNudge, kLaneRoute, kLaneCalm, kLaneChoices };
-const char* const kLaneLabels[kLaneChoices] = {"Nudge Me Over", "Follow The Route", "Calm"};
-// The Pulse row's choices (probe::Wave). Off is 0 and matching the car's speed 1, so that the row's value saved while it
-// was a switch, off or on, is still off or the row's default.
-enum PulseChoice { kPulseOff, kPulseMatch, kPulseConstant, kPulseChoices };
-const char* const kPulseLabels[kPulseChoices] = {"Off", "Matches Your Speed", "Constant"};
-
-// The rows' values, kept between sessions. Each row's callback stores its value (Kerosene hands it a saved one on the
-// first tick, never inside init) and marks what the tick has to do about it; nothing else writes them but the tick's
-// Turn Everything Off, and resetState (init and shutdown), which puts every row's default back. A default here is the
-// row's own.
-struct Settings {
-    bool arrows = true;                       // Show Arrows
-    int colour = 0;                           // Colour: an index into probe::kIconPresets, Route first
-    int missionColour = probe::kIconPresetGame;  // Mission Colour: the same, Race pink (the minimap's) by default
-    int raceColour = probe::kIconPresetGame;     // Race Colour: the same, Race pink by default
-    float size = probe::kChevronSizeDefault;  // Size
-    int tilt = 0;                             // Tilt: degrees the arrows lean back, tip up
-    int pulse = kPulseMatch;                  // Pulse: a PulseChoice
-    int reach = probe::kArrowReachDefault;    // Distance: metres along the route
-    int spacing = 5;                          // Spacing: metres along the route
-    int lane = kLaneNudge;                    // Lane Changes: a LaneChoice
-    bool hints = true;                        // Nearby Route Hints
-    bool vehicleOnly = true;                  // Only In A Vehicle
-    bool fadeStopped = true;                  // Fade When Stopped
-    bool missions = true;                     // In Missions
-    bool races = true;                        // In Races
-};
-Settings g_set;
+// The Lane Changes and Pulse rows' choices, the kinds of route and one kind's values (Settings) are in solo_core.h,
+// where the menu's rows and tabs are built from them too.
+using solo::LaneChoice, solo::kLaneNudge, solo::kLaneRoute, solo::kLaneCalm, solo::kLaneChoices, solo::kLaneLabels;
+using solo::PulseChoice, solo::kPulseOff, solo::kPulseMatch, solo::kPulseConstant, solo::kPulseChoices;
+using solo::kPulseLabels;
+using solo::kRouteWaypoint, solo::kRouteMission, solo::kRouteRace, solo::kRouteKinds;
+using solo::Settings;
+// Each kind of route's values, by RouteKind, written only through the rows' setters.
+Settings g_sets[kRouteKinds];
+// The kind of the route the arrows follow (readArrowRoute): its values are the ones in effect, which everything the
+// arrows do reads. It is the waypoint's at each start of the arrows and changes only at a tick that follows a route,
+// so a moment without one keeps the values. The minimap shows the waypoint's route in Route's colour, and a mission's
+// and a race's in Race pink's: the Colour row's defaults.
+int g_routeKind = kRouteWaypoint;
+const Settings& inEffect() { return g_sets[g_routeKind]; }
 // How far ahead the arrows reach now: the Distance row's, or as far as the game's chevrons go at the Spacing row's.
-int reachNow() { return probe::arrowReach(g_set.reach, g_set.spacing); }
-// The rows' steps: what one press changes.
-constexpr float kSizeStep = 0.5f;
-constexpr int kReachStep = 10, kSpacingStep = 1, kTiltStep = 5;
-KeroItem g_arrowsRow = 0;               // the Show Arrows row, which Turn Everything Off switches off
-bool g_effectsOff = false;              // Turn Everything Off was pressed: for the tick
-bool g_colourDirty = false;             // the colour changed while the arrows are on: for the tick
-bool g_layAgain = false;                // the spacing or the size changed while the arrows are on: for the tick
-bool g_poseAgain = false;               // the tilt changed while the arrows are on: for the tick
-bool g_rowsTouched = false;             // a row's callback ran: the tick starts the watch for standing still anew
-const char* g_arrowsRefused = nullptr;  // why they could not start: not tried again until the row goes off and on
+int reachNow() { return probe::arrowReach(inEffect().reach, inEffect().spacing); }
+bool g_colourDirty = false;             // the colour in effect changed while the arrows are on: for the tick
+bool g_layAgain = false;                // the spacing or size in effect changed while the arrows are on: for the tick
+bool g_poseAgain = false;               // the tilt in effect changed while the arrows are on: for the tick
+bool g_rowsTouched = false;             // a row's setter ran: the tick starts the watch for standing still anew
+const char* g_arrowsRefused = nullptr;  // why they could not start: tried again when a Show Arrows row is switched
 
 // Route arrows: the game's own chevrons (icons.inc) laid along the GPS route ahead and taken away as the car passes
 // them, and dimmer ones, the hints, on a later part of the route that passes near the car. What to do is
@@ -183,20 +159,14 @@ int g_arrowSerial = 0;             // arrows laid since then: serial % kPulseWav
 // The preset the chevron kind holds for this run of the arrows (colours, no kick): an index into probe::kIconPresets, or
 // -1 while it holds the game's own (the race's pink, with the kick).
 int g_kindHolds = -1;
-// What the route the arrows follow is (readArrowRoute), for its colour: a mission's takes the Mission Colour row's, a
-// race's the Race Colour row's, any other (the waypoint's) the Colour row's. It changes only at a tick that follows a
-// route, so a moment without one keeps the colour. The minimap shows the waypoint's route in Route's colour, and a
-// mission's and a race's in Race pink's.
-enum RouteKind { kRouteOwn, kRouteMission, kRouteRace };
-int g_routeKind = kRouteOwn;
 // What slot k's route is, the slot's kind byte `kind`: the waypoint's (slot 0), a race's (planned through points), a
 // mission's (slot 1, the game's blip route), else one counted as the waypoint's.
-int routeKindOf(int k, uint8_t kind) { return k == 0 ? kRouteOwn : kind == kGpsThroughPoints ? kRouteRace : k == 1 ? kRouteMission : kRouteOwn; }
-int& colourFor(int kind) { return kind == kRouteRace ? g_set.raceColour : kind == kRouteMission ? g_set.missionColour : g_set.colour; }
-int colourWanted() { return colourFor(g_routeKind); }
+int routeKindOf(int k, uint8_t kind) {
+    return k == 0 ? kRouteWaypoint : kind == kGpsThroughPoints ? kRouteRace : k == 1 ? kRouteMission : kRouteWaypoint;
+}
 // The car's front, how far ahead of its origin it is, for the entity the arrows follow (g_noseOf): asked of the game
 // once each time that entity changes. g_noseIn brackets the two calls; g_noseBroken: one died, and the game is not
-// asked again in this run of the add-on.
+// asked again in this run of the plugin.
 float g_nose = probe::kNoseDefault;
 Entity g_noseOf{};
 bool g_noseIn = false, g_noseBroken = false;
@@ -256,20 +226,16 @@ FILE* openLogIn(const wchar_t* dir) {
     return _wfopen(path, L"a");
 }
 
-// The add-on's data folder; failing that, beside the .asi.
-void openLog() {
-    char dir[768];
-    wchar_t wdir[768];
-    if (g_api->get_data_dir(g_api->context, dir, sizeof dir) == KEROSENE_OK &&
-        MultiByteToWideChar(CP_UTF8, 0, dir, -1, wdir, 768) > 0)
-        g_log = openLogIn(wdir);
-    if (g_log) return;
-    const DWORD n = GetModuleFileNameW(g_module, wdir, 768);
-    if (n == 0 || n >= 768) return;
-    wchar_t* slash = wcsrchr(wdir, L'\\');
-    if (!slash) return;
+// The folder of RouteArrows.asi, with its closing backslash, into dir (cap characters): false when it cannot be found.
+// Under ViceHook's plugin reload the plugin runs from a copy, but GetModuleFileNameW still gives its path in the mods
+// folder.
+bool asiFolder(wchar_t* dir, DWORD cap) {
+    const DWORD n = GetModuleFileNameW(g_module, dir, cap);
+    if (n == 0 || n >= cap) return false;
+    wchar_t* slash = wcsrchr(dir, L'\\');
+    if (!slash) return false;
     slash[1] = 0;
-    g_log = openLogIn(wdir);
+    return true;
 }
 
 double nowSec() {
@@ -283,11 +249,11 @@ double nowSec() {
 // of ours is moved by writing its slot's transform, and hidden at an unload by writing its strength, in icons.inc's
 // iconWrite. A read is a page query, then a plain copy, so nothing leaves the process (under Wine, ReadProcessMemory is
 // a round trip to the wineserver) and a fault is unlikely: a game thread may still free a page between the query and
-// the copy, or after the tick kept its region, and Kerosene's guard then catches the fault and counts it. The region
-// found readable is kept for the rest of the tick: the route's points are read piece by piece from one region, so that
-// costs one query.
-uintptr_t g_readLo = 0, g_readHi = 0;  // cleared at the start of every tick, and at init, shutdown and the unload,
-                                       // which come between ticks
+// the copy, or after the tick kept its region, and the guard (solo.inc) then catches the fault and counts it. The
+// region found readable is kept for the rest of the tick: the route's points are read piece by piece from one region,
+// so that costs one query.
+uintptr_t g_readLo = 0, g_readHi = 0;  // cleared at the start of every tick, before the arrows end at a stop after
+                                       // faults, and at the unload, which come between ticks
 
 bool readMem(uintptr_t addr, void* out, size_t n) {
     if (!addr || addr + n < addr) return false;
@@ -333,11 +299,12 @@ bool groundAt(float x, float y, float fromZ, float* z, probe::V3* n) {
 }
 
 // ---- guards -------------------------------------------------------------------------------------------------------------
+// The game build is ViceHook's.
 void runGuards() {
-    const uint32_t apiBuild = g_api->game_build, gameBuild = getGameVersion();
+    const uint32_t gameBuild = getGameVersion();
     g_base = reinterpret_cast<uintptr_t>(getGameBase());
     const char* why = nullptr;
-    if (apiBuild != kBuild || gameBuild != kBuild) why = "wrong game build";
+    if (gameBuild != kBuild) why = "wrong game build";
     else if (!g_base) why = "game base not found";
 
     char missing[640] = "";
@@ -353,10 +320,9 @@ void runGuards() {
     char banner[128];
     snprintf(banner, sizeof banner, "Route Arrows %s: guards %s%s", kVersion, why ? "failed: " : "passed", why ? why : "");
     plog("%s", banner);
-    g_api->log(g_api->context, why ? KEROSENE_LOG_WARNING : KEROSENE_LOG_INFO, banner);
+    logLine(banner);
 
-    plog("game build %u from Kerosene, %u from ViceHook (need %u); game base 0x%llX", apiBuild, gameBuild, kBuild,
-         (unsigned long long)g_base);
+    plog("game build %u from ViceHook (need %u); game base 0x%llX", gameBuild, kBuild, (unsigned long long)g_base);
     if (missing[0]) plog("natives: %s", missing);
     else plog("natives: all %d present", int(N_COUNT));
 }
@@ -557,7 +523,7 @@ static_assert(probe::kArrowPlaceMax + probe::kNearPlaceMax + probe::kAimMax + pr
 // is no longer ours, or the slots did not pass checkIconSlots).
 bool moveChevron(Chevron& c, probe::V3 p, probe::V3 dir, probe::Ground ground) {
     if (!iconOurs(c.slot, c.at)) return false;
-    const probe::ChevronPose pose = probe::chevronPose(p, dir, ground, g_set.size, float(g_set.tilt));
+    const probe::ChevronPose pose = probe::chevronPose(p, dir, ground, inEffect().size, float(inEffect().tilt));
     alignas(16) const IconDesc d = chevronDesc(pose);
     if (!iconMove(c.slot, d)) return false;
     std::copy(d.at, d.at + 3, c.at);
@@ -681,12 +647,13 @@ struct ChevronProps {
         probe::Ground ground;
         probe::V3 normal{};
         const bool found = probeGround(at.pos, at.dir, &ground, &normal);
-        const probe::ChevronPose pose = probe::chevronPose(at.pos, at.dir, ground, g_set.size, float(g_set.tilt));
+        const Settings& set = inEffect();
+        const probe::ChevronPose pose = probe::chevronPose(at.pos, at.dir, ground, set.size, float(set.tilt));
         alignas(16) const IconDesc d = chevronDesc(pose);
         const int slot = iconCreate(d);
         if (slot < 0 || slot >= kIconSlots) return unfilled("the game made none", inUse);
         iconState(slot, kIconShown);
-        iconNumber(slot, g_set.size);
+        iconNumber(slot, set.size);
         const int phase = hints ? 0 : g_arrowSerial++ % probe::kPulseWave;
         *c = Chevron{slot, {pose.at.x, pose.at.y, pose.at.z}, lessRoute(ground, at.pos.z), {}, false, !found, phase,
                      hints ? 0 : probe::pulseCount(g_wave.clock, phase)};  // lies: the lift, with none found
@@ -705,14 +672,13 @@ struct ChevronProps {
     }
 };
 
-// Their end, by every way off (the Show Arrows row, Turn Everything Off, shutdown, init after a run that Kerosene
-// switched off for faults, and arrowsTick after a fault): the chevron kind's colour names and kicks go back, each
-// chevron that is still ours goes at once, the arrows' and the hints', those fading out too (after a fault
-// the calls do nothing, and the chevrons stay out until the game restarts or a plugin reload's next run takes them
-// away), and the last line says what they did since they started. The kind goes first: it is memory only, and a
-// removal that faults ends the tick with the arrows already off, so nothing later would come back for it. A plugin
-// reload runs no shutdown and does not come here: arrowsUnloaded hides the chevrons, and the next run's first tick
-// takes them away.
+// Their end, by every way off (every kind's Show Arrows off, the guard's stop after faults, and arrowsTick after a
+// fault in the game's icons): the chevron kind's colour names and kicks go back, each chevron that is still ours goes
+// at once, the arrows' and the hints', those fading out too (after a fault the calls do nothing, and the chevrons stay
+// out until the game restarts or a plugin reload's next run takes them away), and the last line says what they did
+// since they started. The kind goes first: it is memory only, and a removal that faults ends the tick with the arrows
+// already off, so nothing later would come back for it. A plugin reload does not come here: arrowsUnloaded hides the
+// chevrons, and the next run's first tick takes them away.
 void endArrows(const char* why) {
     noteIconFault();
     if (!g_arrowsOn) return;
@@ -726,13 +692,13 @@ void endArrows(const char* why) {
          t.worst * 1000.0, t.ticks ? t.sum / t.ticks * 1000.0 : 0.0, out, g_iconBroken ? "left out until the game restarts" : "taken away");
 }
 
-// The add-on is being freed with no shutdown: ViceHook's plugin reload (Insert) frees every plugin, and Kerosene's own
-// DllMain calls no add-on's shutdown, so this is all that happens to arrows that are out. It runs in DllMain, under the
-// loader lock, perhaps on a thread that is not the tick's, while the game's own threads go on: no call into the game,
-// no native, nothing that waits on the game. Each chevron of ours is hidden where it lies (strength 0, written as
-// iconMove writes, so not after a fault) and the chevron kind goes back (memory only); the slots stay taken until the
-// next run's first tick takes them away (iconSweep), or with no next run until the game restarts. Nothing is reset or
-// freed: the game may be mid-frame, and the next run starts from nothing anyway.
+// The plugin is being freed: ViceHook's plugin reload (Insert) frees every plugin with no notice but DllMain, so this is
+// all that happens to arrows that are out. It runs in DllMain, under the loader lock, perhaps on a thread that is not
+// the tick's, while the game's own threads go on: no call into the game, no native, nothing that waits on the game.
+// Each chevron of ours is hidden where it lies (strength 0, written as iconMove writes, so not after a fault) and the
+// chevron kind goes back (memory only); the slots stay taken until the next run's first tick takes them away
+// (iconSweep), or with no next run until the game restarts. Nothing is reset or freed: the game may be mid-frame, and
+// the next run starts from nothing anyway.
 void arrowsUnloaded() {
     g_readLo = g_readHi = 0;  // the region the last tick kept may be gone by now
     noteIconFault();          // the last tick may have died inside a call: then nothing is written into the slots
@@ -753,6 +719,23 @@ void newNudgeWatch() {
     g_nudged = g_nudgeSaid = false;
 }
 
+// The start's line for one kind of route: what its arrows will be, in the rows' words, or that its Show Arrows is off.
+// The colour is the kind's own while the chevron kind could be set at the start, else the race's pink with its kick.
+void logKindAtStart(int kind) {
+    const Settings& s = g_sets[kind];
+    const char* const route = solo::kKindNames[kind].route;
+    if (!s.arrows) return plog("route arrows: on: on a %s route, none (its Show Arrows is off)", route);
+    plog("route arrows: on: on a %s route, the game's chevrons (kind %08X, size %.1f, tilt %d, pulse: %s) every %d m "
+         "along the GPS route smoothed over %.0f m either way, from %.0f to %d m ahead, each fading out over the "
+         "%.0f m before the car's front reaches it, in %s with %s kick; lane changes: %s; hints %s; %s, %s",
+         route, unsigned(kIconChevronB), s.size, s.tilt, kPulseLabels[s.pulse], s.spacing,
+         probe::kSmoothHalf * probe::kSmoothStep, probe::kArrowFirst, probe::arrowReach(s.reach, s.spacing),
+         probe::kArrowFade, g_kindHolds >= 0 ? probe::kIconPresets[s.colour].label : "the race's pink",
+         g_kindHolds >= 0 ? "no" : "the", kLaneLabels[s.lane], s.hints ? "on" : "off",
+         s.vehicleOnly ? "only in a vehicle" : "on foot too",
+         s.fadeStopped ? "faded when stopped" : "not faded when stopped");
+}
+
 // Route arrows on; the tick lays them. Nothing calls into the game's icon code before its signatures have been checked:
 // here, or, for the run's first call, in iconSweep. Returns why it refused, or null.
 const char* startArrows() {
@@ -761,8 +744,8 @@ const char* startArrows() {
     if (!iconSigsOk()) return "the game's icon code is not the one this was written for";
     // Without the colour they still start, in the race's pink, with the kick; without the slots, they still start, and
     // fade out and are laid again for a slide.
-    g_routeKind = kRouteOwn;
-    g_kindHolds = setChevronKind(&probe::kIconPresets[g_set.colour]) ? g_set.colour : -1;
+    g_routeKind = kRouteWaypoint;
+    g_kindHolds = setChevronKind(&probe::kIconPresets[inEffect().colour]) ? inEffect().colour : -1;
     g_iconSlotsWritable = checkIconSlots();
     for (Chevron& c : g_chevrons) c.slot = -1;
     g_run.arrows.reserve(probe::kArrowMost);
@@ -798,8 +781,8 @@ const char* startArrows() {
     newNudgeWatch();
     g_notWanted = nullptr;
     g_arrowsOff = g_nearOut = 0;
-    g_reachSaid = g_set.reach;
-    g_pulseSaid = g_set.pulse;
+    g_reachSaid = inEffect().reach;
+    g_pulseSaid = inEffect().pulse;
     g_wave = probe::Wave{};
     g_arrowWindow = g_arrowTotal = ArrowCount{};
     g_arrowWindow.since = g_arrowTotal.since = nowSec();
@@ -809,14 +792,7 @@ const char* startArrows() {
     g_arrowSerial = 0;
     g_evidence = ArrowEvidence{};
     g_evidence.aimRecord = -1;
-    plog("route arrows: on: the game's chevrons (kind %08X, size %.1f, tilt %d, pulse: %s) every %d m along the GPS route smoothed over %.0f m either way, from %.0f to %d m ahead, each fading out over the %.0f m before the car's front reaches it, in %s with %s kick; lane changes: %s; hints %s; %s, %s, %s%s, %s%s",
-         unsigned(kIconChevronB), g_set.size, g_set.tilt, kPulseLabels[g_set.pulse], g_set.spacing,
-         probe::kSmoothHalf * probe::kSmoothStep, probe::kArrowFirst, reachNow(), probe::kArrowFade,
-         g_kindHolds >= 0 ? probe::kIconPresets[g_kindHolds].label : "the race's pink",
-         g_kindHolds >= 0 ? "no" : "the", kLaneLabels[g_set.lane], g_set.hints ? "on" : "off",
-         g_set.vehicleOnly ? "only in a vehicle" : "on foot too", g_set.fadeStopped ? "faded when stopped" : "not faded when stopped",
-         g_set.missions ? "in missions too, there in " : "not in missions", g_set.missions ? probe::kIconPresets[g_set.missionColour].label : "",
-         g_set.races ? "in races too, there in " : "not in races", g_set.races ? probe::kIconPresets[g_set.raceColour].label : "");
+    for (int k = 0; k < kRouteKinds; ++k) logKindAtStart(k);
     return nullptr;
 }
 
@@ -850,13 +826,26 @@ void logRouteSlots(double now, probe::V3 here) {
     plog("route arrows: route slots: the game has %d; with a route now:%s", int(slots), held ? text : " none");
 }
 
-// Whether the arrows may follow the route slot k (not the waypoint's) holds: it starts within probe::kSlotNear of the
-// car, as a route the game plans from the car does (a race's whole course starts at its start line), and it is not a
-// mission's while the In Missions row is off, nor a race's while the In Races row is off.
+// Whether the arrows may follow the route slot k holds: its kind's Show Arrows is on, and, but for the waypoint's
+// (slot 0), it starts within probe::kSlotNear of the car, as a route the game plans from the car does (a race's whole
+// course starts at its start line).
 bool followable(const SlotLook& l, int k, probe::V3 car) {
-    const int kind = routeKindOf(k, l.kind);
-    return probe::flatDist(l.first, car) <= probe::kSlotNear && (kind != kRouteMission || g_set.missions) &&
-           (kind != kRouteRace || g_set.races);
+    return g_sets[routeKindOf(k, l.kind)].arrows && (k == 0 || probe::flatDist(l.first, car) <= probe::kSlotNear);
+}
+
+// The arrows follow a route of another kind from this tick on: its values take over, and each one that differs from
+// those in effect until now does what the player's own change of its row would do (solo::marksBetween): another size or
+// spacing lays the arrows again, another tilt poses them anew, another colour sets the chevron kind; the rest is read
+// as the tick goes. The watch for standing still is not started anew for it. One line in the log.
+void followKind(int kind) {
+    const solo::Marks marks = solo::marksBetween(inEffect(), g_sets[kind]);
+    g_routeKind = kind;
+    g_layAgain = g_layAgain || marks.layAgain;
+    g_poseAgain = g_poseAgain || marks.poseAgain;
+    g_colourDirty = g_colourDirty || marks.colour;
+    plog("route arrows: now on a %s route, with its values: laid again %s, posed anew %s, colour changed %s",
+         solo::kKindNames[kind].route, marks.layAgain ? "yes" : "no", marks.poseAgain ? "yes" : "no",
+         marks.colour ? "yes" : "no");
 }
 
 // The route the arrows follow (probe::routeSlot chooses among the slots at the time `now`, the car at `car`; the slot
@@ -866,7 +855,8 @@ bool followable(const SlotLook& l, int k, probe::V3 car) {
 // follow or it can't be read. False when the count changed while reading: the tick then does nothing, and the end known
 // before is kept. newEnd: the last point lies more than kRouteNewEnd from where it lay at the last read, as it does when
 // the arrows go over from one slot's route to another's. The log says when the slot followed changes, at a tick where it
-// holds a route to follow, so that a moment without one says nothing.
+// holds a route to follow, so that a moment without one says nothing; so does a change of the kind of route followed,
+// whose values then take over (followKind).
 bool readArrowRoute(bool* newEnd, double now, probe::V3 car) {
     probe::lineClear(g_line);
     *newEnd = false;
@@ -878,7 +868,7 @@ bool readArrowRoute(bool* newEnd, double now, probe::V3 car) {
     if (gpsSlots(&first, &slots))
         for (int k = 0; k < std::min(slots, probe::kRouteSlots); ++k) {
             looks[k] = lookSlot(first, k);
-            if (looks[k].count && (k == 0 || followable(looks[k], k, car))) usable |= 1u << k;
+            if (looks[k].count && followable(looks[k], k, car)) usable |= 1u << k;
         }
     const int k = probe::routeSlot(g_slotChoice, usable, now);
     const SlotLook& l = looks[k];
@@ -890,10 +880,7 @@ bool readArrowRoute(bool* newEnd, double now, probe::V3 car) {
         return true;
     }
     const int kind = routeKindOf(k, l.kind);
-    if (kind != g_routeKind) {
-        g_routeKind = kind;
-        g_colourDirty = true;
-    }
+    if (kind != g_routeKind) followKind(kind);
     if (k != g_slotSaid) {
         g_slotSaid = k;
         plog("route arrows: following the game's route slot %d (%s; kind %d, %d points, starting %.0f m from the car)", k,
@@ -1048,10 +1035,11 @@ void logNudge(const probe::Nudge& n, double now) {
 // the first tick after it. The nudge watch's clock is held the same way, so that the car's speed and its nudge go on
 // after the pause as they were (a watch started anew would have no nudge in the first tick after it, and the arrows
 // of the stretch would slide halfway to the route in that tick and back after it). The watch for standing still is
-// dropped, so the first step after the pause starts a new one. A new spacing or size first: the arrows and hints out
-// fade and new ones are laid at it. Then a new tilt: every chevron on the route is posed anew where it lies. Then the
-// route, the car, whether the arrows are wanted, the line ahead (the route smoothed) and the car's front; with Nudge Me
-// Over the nudge watch on the line ahead, and while there is a nudge the nudge line, its stretch held closely; then
+// dropped, so the first step after the pause starts a new one. The car and the route it follows first, which can bring
+// another kind's values (followKind); then a new spacing or size, the player's or that kind's: the arrows and hints out
+// fade and new ones are laid at it; then a new tilt: every chevron on the route is posed anew where it lies. Then
+// whether the arrows are wanted, the line ahead (the route smoothed) and the car's front; with Nudge Me Over the nudge
+// watch on the line ahead, and while there is a nudge the nudge line, its stretch held closely; then
 // probe::stepArrows on that line with the slide rule of the Lane Changes row, which takes an arrow away as the car's
 // front reaches its near end (half the chevron's length before its middle), slides those the route moved a little, and
 // gives up those it moved further; with Nudge Me Over, when the game's route jumped or the nudge ended, a domino from
@@ -1070,6 +1058,13 @@ void arrowsStep(double now) {
         return;
     }
     ChevronProps props{now, false}, hintProps{now, true};
+    const Entity ped = playerPed();
+    bool newEnd = false;
+    if (!ped.valid()) return;
+    const Entity car = mover(ped);
+    const Vector3 at = coords(car);
+    const probe::V3 here{at.x, at.y, at.z};
+    if (!readArrowRoute(&newEnd, now, here)) return;
     if (g_layAgain) {
         g_layAgain = false;
         const int n = int(g_run.arrows.size()), h = int(g_near.arrows.size());
@@ -1077,7 +1072,8 @@ void arrowsStep(double now) {
         probe::giveUpAll(g_near, now);
         g_arrowWindow.gaveUp += n;
         g_arrowTotal.gaveUp += n;
-        plog("route arrows: now %d m apart, size %.1f: %d arrow(s) and %d hint(s) fade out, laid again", g_set.spacing, g_set.size, n, h);
+        plog("route arrows: now %d m apart, size %.1f: %d arrow(s) and %d hint(s) fade out, laid again",
+             inEffect().spacing, inEffect().size, n, h);
     }
     if (g_poseAgain) {  // every chevron on the route takes the new tilt where it lies, on the ground it has
         g_poseAgain = false;
@@ -1087,19 +1083,13 @@ void arrowsStep(double now) {
                 Chevron& c = g_chevrons[a.prop];
                 posed += moveChevron(c, a.pos, a.dir, overRoute(c.lies, a.pos.z));
             }
-        plog("route arrows: now tilted %d degrees: %d chevron(s) posed anew", g_set.tilt, posed);
+        plog("route arrows: now tilted %d degrees: %d chevron(s) posed anew", inEffect().tilt, posed);
     }
-    const Entity ped = playerPed();
-    bool newEnd = false;
-    if (!ped.valid()) return;
-    const Entity car = mover(ped);
-    const Vector3 at = coords(car);
-    const probe::V3 here{at.x, at.y, at.z};
-    if (!readArrowRoute(&newEnd, now, here)) return;
+    const Settings& set = inEffect();  // read after the route: a route of another kind brings its values in this tick
     logRouteSlots(now, here);
-    probe::waveStep(g_wave, g_set.pulse == kPulseMatch, here, now, g_set.spacing);
-    if (g_set.pulse != g_pulseSaid) {
-        g_pulseSaid = g_set.pulse;
+    probe::waveStep(g_wave, set.pulse == kPulseMatch, here, now, set.spacing);
+    if (set.pulse != g_pulseSaid) {
+        g_pulseSaid = set.pulse;
         plog("route arrows: pulse: %s", kPulseLabels[g_pulseSaid]);
     }
     // A new route (one appears where there was none, or its destination moves) or a row that changed starts the watch
@@ -1110,7 +1100,9 @@ void arrowsStep(double now) {
     g_rowsTouched = false;
     if (anew) g_idle = probe::Idle{};
     const bool stopped = probe::idleStep(g_idle, here, now);
-    const char* const notWanted = g_set.vehicleOnly && car == ped ? kOnFoot : g_set.fadeStopped && stopped ? kStopped : nullptr;
+    const char* const notWanted = set.vehicleOnly && car == ped ? kOnFoot
+                                  : set.fadeStopped && stopped  ? kStopped
+                                                                : nullptr;
     if (notWanted) {
         const int n = int(g_run.arrows.size()), h = int(g_near.arrows.size());
         probe::giveUpAll(g_run, now, probe::kIdleFade);
@@ -1124,12 +1116,12 @@ void arrowsStep(double now) {
     g_notWanted = notWanted;
     // The reach in effect, logged when it changes, and at a start when the spacing cuts the Distance row's short.
     const int reachM = reachNow();
-    const float spacing = float(g_set.spacing), reach = float(reachM);
+    const float spacing = float(set.spacing), reach = float(reachM);
     if (reachM != g_reachSaid) {
         g_reachSaid = reachM;
-        if (g_reachSaid < g_set.reach)
+        if (g_reachSaid < set.reach)
             plog("route arrows: the arrows reach %d m ahead: %d arrows %d m apart go no further (Distance: %d m)",
-                 g_reachSaid, probe::kArrowMost - 3, g_set.spacing, g_set.reach);
+                 g_reachSaid, probe::kArrowMost - 3, set.spacing, set.reach);
         else plog("route arrows: the arrows reach %d m ahead", g_reachSaid);
     }
     // The line ahead: the route as read, with the part the game trimmed off it behind the car, smoothed. The arrows lie
@@ -1141,7 +1133,7 @@ void arrowsStep(double now) {
     probe::Nudge nudge{};
     double tight = 0;  // the stretch whose arrows are held closely: the nudge's
     const bool nudgedBefore = g_nudged;
-    if (g_set.lane != kLaneNudge || notWanted || g_line.pts.size() < 2 || g_lineAhead.pts.size() < 2) {
+    if (set.lane != kLaneNudge || notWanted || g_line.pts.size() < 2 || g_lineAhead.pts.size() < 2) {
         newNudgeWatch();
     } else {
         nudge = probe::nudgeStep(g_nudge, g_lineAhead, here, now);
@@ -1153,8 +1145,8 @@ void arrowsStep(double now) {
         }
     }
     g_nudged = nudge.off != 0;
-    const probe::SlideRule& rule = g_set.lane == kLaneCalm ? probe::kSlideCalm : probe::kSlideDomino;
-    const double nose = probe::goneAt(carNose(car), g_set.size);
+    const probe::SlideRule& rule = set.lane == kLaneCalm ? probe::kSlideCalm : probe::kSlideDomino;
+    const double nose = probe::goneAt(carNose(car), set.size);
     const probe::ArrowTick r = probe::stepArrows(g_run, *arrowLine, rule, tight, here, spacing, reach, nose, now, props);
     // The game's route jumped: the arrows of the stretch lie a little off the route when it jumps to the car, and with
     // none further off than kSlideFrom beyond them no domino has started that would take them along. The same when the
@@ -1194,7 +1186,7 @@ void arrowsStep(double now) {
         for (const std::vector<probe::PlacedArrow>* list : {&g_near.arrows, &g_near.leaving})
             for (const probe::PlacedArrow& a : *list) lost += !iconOurs(g_chevrons[a.prop].slot, g_chevrons[a.prop].at);
         double along = 0, start = 0;
-        if (!g_set.hints || g_line.pts.size() < 2) {
+        if (!set.hints || g_line.pts.size() < 2) {
             probe::lineClear(g_nearLine);
             probe::lineClear(g_nearSmooth);
         } else if (readWholeRoute()) {
@@ -1236,10 +1228,10 @@ void arrowsStep(double now) {
         return false;
     };
     for (const probe::PlacedArrow& a : g_run.arrows) {
-        if (!due(a) || g_set.pulse == kPulseOff) continue;
+        if (!due(a) || set.pulse == kPulseOff) continue;
         const int slot = g_chevrons[a.prop].slot;
         iconState(slot, kIconPulse);
-        iconNumber(slot, g_set.size);
+        iconNumber(slot, set.size);
     }
     for (const probe::PlacedArrow& a : g_run.leaving) due(a);
     if (lost) {
@@ -1262,12 +1254,12 @@ void arrowsTick(double now) {
     if (!g_arrowsOn) return;
     if (g_iconBroken) {
         endArrows("a call into the game's icons failed");
-        g_api->notify(g_api->context, "Route Arrows off: a call into the game's icons failed (see the log)");
+        showNotification("Route Arrows off: a call into the game's icons failed (see the log)");
         return;
     }
     if (g_colourDirty) {
         g_colourDirty = false;
-        const int want = colourWanted();
+        const int want = inEffect().colour;
         if (setChevronKind(&probe::kIconPresets[want])) g_kindHolds = want;
     }
     const double t0 = nowSec();
@@ -1289,41 +1281,36 @@ void arrowsTick(double now) {
     w.since = now;
 }
 
-// What the rows and Turn Everything Off ask for, done. With the Show Arrows row off the arrows end; with it on they
-// start once the guards have passed and the game holds our chevron kind, and a start that is refused logs one line,
-// which the State row shows too, and is not tried again until the row is switched off and on. Turn Everything Off ends
-// them as the row would and sets the row off, which Kerosene saves and does not report to its callback
-// (item_set_toggle), so the setting is changed here as well: they stay off until the user switches the row on again.
+// What the rows ask for, done. With every kind's Show Arrows off the arrows end; with one on they start once the guards
+// have passed and the game holds our chevron kind, and a start that is refused logs one line, which the State row shows
+// too, and is not tried again until a Show Arrows row is switched.
 void followRows() {
-    if (g_effectsOff) {
-        g_effectsOff = false;
-        g_set.arrows = false;
-        g_api->item_set_toggle(g_api->context, g_arrowsRow, 0);
-        endArrows("Turn Everything Off");
-    }
-    if (!g_set.arrows) return endArrows("switched off");
+    if (!solo::anyArrowsOn(g_sets)) return endArrows("switched off");
     if (g_arrowsOn || g_arrowsRefused || !g_iconsSeen) return;
     g_arrowsRefused = startArrows();
     if (g_arrowsRefused) plog("route arrows: not started: %s", g_arrowsRefused);
 }
 
-// As a fresh start of the add-on: every setting as its row starts, nothing out.
+// As a fresh start of the plugin: every setting as its row starts, nothing out, every chevron record free. Its one
+// caller is the start (solo.inc), before the rows are handed the ini's values.
 void resetState() {
     g_guard = 0;
     g_blockReason[0] = 0;
     g_iconsSeen = false;
     g_base = 0;
     g_prevTick = g_tickInterval = 0;
-    g_set = Settings{};
-    g_arrowsRow = 0;
-    g_effectsOff = g_colourDirty = g_layAgain = g_poseAgain = g_rowsTouched = false;
+    for (int k = 0; k < kRouteKinds; ++k) {
+        g_sets[k] = Settings{};
+        g_sets[k].colour = solo::kColourDefaults[k];
+    }
+    g_colourDirty = g_layAgain = g_poseAgain = g_rowsTouched = false;
     g_arrowsRefused = nullptr;
     g_arrowsOn = g_arrowsWaiting = g_arrowsShort = g_routeEndKnown = false;
     g_slotChoice = probe::SlotChoice{};
     g_routeAt = 0;
     g_slotSaid = 0;
     g_kindHolds = -1;
-    g_routeKind = kRouteOwn;
+    g_routeKind = kRouteWaypoint;
     g_notWanted = nullptr;
     g_run = probe::ArrowRun{};
     g_near = probe::ArrowRun{};
@@ -1341,15 +1328,8 @@ void resetState() {
     g_noseIn = g_noseBroken = false;  // the car's size may be asked for again in the next run
 }
 
-// Kept between sessions: Kerosene stores the row's value under its page and label, and hands a saved one to the row's
-// callback on the next tick.
-KeroItem kept(KeroItem item) {
-    g_api->item_set_saved(g_api->context, item, 1);
-    return item;
-}
-
-// ---- callbacks -------------------------------------------------------------------------------------------------------------
-void KEROSENE_CALL onTick(void*, double) {
+// ---- the tick, the rows' setters, the State text ----------------------------------------------------------------------
+void onTick() {
     const double t = nowSec();
     g_tickInterval = g_prevTick > 0 ? t - g_prevTick : 0.0;
     g_prevTick = t;
@@ -1360,9 +1340,9 @@ void KEROSENE_CALL onTick(void*, double) {
             g_guardAt = t;
         }
         // Once the game holds our chevron kind (at once after a plugin reload; a cold start may tick before that): an
-        // earlier run that Kerosene switched off for faults may have left the kind set for the route arrows, and one
-        // that a plugin reload ended (no shutdown) left its chevrons, hidden, in the game's icons: the kind goes back
-        // first (memory only), then those chevrons go, before anything of this run's exists.
+        // earlier run that the guard stopped for faults may have left the kind set for the route arrows, and one that
+        // a plugin reload ended left its chevrons, hidden, in the game's icons: the kind goes back first (memory
+        // only), then those chevrons go, before anything of this run's exists.
         uintptr_t kind = 0;
         if (g_guard == 1 && !g_iconsSeen && !kindDefinition(kIconChevronB, &kind)) {
             g_iconsSeen = true;
@@ -1372,82 +1352,89 @@ void KEROSENE_CALL onTick(void*, double) {
         }
         followRows();
         arrowsTick(t);
-    } catch (...) {  // nothing may leave a C callback
+    } catch (...) {  // nothing C++ may leave the tick
         plog("unexpected error in the tick");
     }
 }
 
-// The rows' callbacks and the event's only store a value and mark what the tick has to do: a saved value comes before
-// the first tick's guards, and the game is called from the tick alone, but for init and shutdown taking away arrows
-// still out (endArrows). A value outside its row's range, which Kerosene does not hand out, changes no setting. Every
-// call of a row's, the first with the saved value included, starts the watch for standing still anew, so that the
-// arrows show while the user changes how they look, even standing.
-void KEROSENE_CALL onArrowsRow(void*, int32_t on) {
+// The rows' setters only store a value and mark what the tick has to do: none of them calls the game. The menu calls
+// them (solo.inc's applyRow) for one kind of route (kind: a RouteKind): at the start with the ini's values, before the
+// first tick's guards, and then at each change. The value goes into that kind's values; only a change of the values in
+// effect (g_routeKind's) marks anything for the tick, and another kind's take effect when the arrows follow a route of
+// that kind (followKind). A value outside its row's range, which the menu never hands out, changes no setting. Every
+// call, whichever kind it is for and the first with the ini's value included, starts the watch for standing still anew,
+// so that the arrows show while the user changes how they look, even standing.
+// The kind of the route followed switched off: that route is not waited for (probe::routeSlot's kSlotFallAfter, for a
+// slot the game empties for a moment), so that another kind's route, where there is one, is followed at the next tick.
+void onArrowsRow(int kind, bool on) {
     g_rowsTouched = true;
-    g_set.arrows = on != 0;
-    g_arrowsRefused = nullptr;  // switched off, or on again: a start that was refused is tried again
+    g_sets[kind].arrows = on;
+    g_arrowsRefused = nullptr;  // a kind switched off, or on again: a start that was refused is tried again
+    if (!on && kind == g_routeKind) g_slotChoice = probe::SlotChoice{};
 }
-// A new colour for one kind of route (user: its RouteKind; Colour, Mission Colour and Race Colour) while the arrows are
-// on and follow such a route: the tick sets the chevron kind to it.
-void KEROSENE_CALL onColour(void* user, int32_t picked) {
-    const int kind = int(reinterpret_cast<intptr_t>(user));
-    int& colour = colourFor(kind);
+// A new colour while the arrows are on and follow a route of its kind: the tick sets the chevron kind to it.
+void onColour(int kind, int picked) {
+    int& colour = g_sets[kind].colour;
     g_rowsTouched = true;
     if (picked < 0 || picked >= probe::kIconPresetCount || picked == colour) return;
     colour = picked;
-    g_colourDirty = g_arrowsOn && g_routeKind == kind;
+    if (kind == g_routeKind) g_colourDirty = g_arrowsOn;
 }
-// A new tilt while the arrows are on: the tick poses every chevron on the route anew.
-void KEROSENE_CALL onTilt(void*, int32_t degrees) {
+// A new tilt while the arrows are on and follow a route of its kind: the tick poses every chevron on the route anew.
+void onTilt(int kind, int degrees) {
+    Settings& s = g_sets[kind];
     g_rowsTouched = true;
-    if (degrees < 0 || degrees > probe::kChevronTiltMost || degrees == g_set.tilt) return;
-    g_set.tilt = degrees;
-    g_poseAgain = g_arrowsOn;
+    if (degrees < 0 || degrees > probe::kChevronTiltMost || degrees == s.tilt) return;
+    s.tilt = degrees;
+    if (kind == g_routeKind) g_poseAgain = g_arrowsOn;
 }
-// A new size or spacing while the arrows are on: the tick lays them again.
-void KEROSENE_CALL onSize(void*, float size) {
+// A new size or spacing while the arrows are on and follow a route of its kind: the tick lays them again.
+void onSize(int kind, float size) {
+    Settings& s = g_sets[kind];
     g_rowsTouched = true;
-    if (!(size >= probe::kChevronSizeLeast && size <= probe::kChevronSizeMost) || size == g_set.size) return;
-    g_set.size = size;
-    g_layAgain = g_arrowsOn;
+    if (!(size >= probe::kChevronSizeLeast && size <= probe::kChevronSizeMost) || size == s.size) return;
+    s.size = size;
+    if (kind == g_routeKind) g_layAgain = g_arrowsOn;
 }
-void KEROSENE_CALL onSpacing(void*, int32_t metres) {
+void onSpacing(int kind, int metres) {
+    Settings& s = g_sets[kind];
     g_rowsTouched = true;
-    if (metres < probe::kArrowSpacingLeast || metres > probe::kArrowSpacingMost || metres == g_set.spacing) return;
-    g_set.spacing = metres;
-    g_layAgain = g_arrowsOn;
+    if (metres < probe::kArrowSpacingLeast || metres > probe::kArrowSpacingMost || metres == s.spacing) return;
+    s.spacing = metres;
+    if (kind == g_routeKind) g_layAgain = g_arrowsOn;
 }
 // A new distance takes effect as the car drives: no arrow is laid beyond a shorter one, and those out stay until passed.
-void KEROSENE_CALL onDistance(void*, int32_t metres) {
+void onDistance(int kind, int metres) {
     g_rowsTouched = true;
-    if (metres >= probe::kArrowReachLeast && metres <= probe::kArrowReachMost) g_set.reach = metres;
+    if (metres >= probe::kArrowReachLeast && metres <= probe::kArrowReachMost) g_sets[kind].reach = metres;
 }
 // A new way to pulse takes effect at the next tick: the wave's clock runs on from where it is, at the new pace.
-void KEROSENE_CALL onPulse(void*, int32_t picked) {
+void onPulse(int kind, int picked) {
     g_rowsTouched = true;
-    if (picked >= 0 && picked < kPulseChoices) g_set.pulse = picked;
+    if (picked >= 0 && picked < kPulseChoices) g_sets[kind].pulse = picked;
 }
 // A new way to follow lane changes takes effect at the next tick: the arrows slide to where it puts them.
-void KEROSENE_CALL onLane(void*, int32_t picked) {
+void onLane(int kind, int picked) {
     g_rowsTouched = true;
-    if (picked >= 0 && picked < kLaneChoices) g_set.lane = picked;
+    if (picked >= 0 && picked < kLaneChoices) g_sets[kind].lane = picked;
 }
-// The toggles the tick reads as it goes (In Missions, In Races, Nearby Route Hints at the next look along the route, Only
-// In A Vehicle, Fade When Stopped). user: the setting.
-void KEROSENE_CALL onSetting(void* user, int32_t on) {
+// The switches the tick reads as it goes (Nearby Route Hints at the next look along the route, Only In A Vehicle, Fade
+// When Stopped). setting: the row's, in its kind's values.
+void onSetting(bool& setting, bool on) {
     g_rowsTouched = true;
-    *static_cast<bool*>(user) = on != 0;
+    setting = on;
 }
-void KEROSENE_CALL onEffectsOff(void*, const KeroEventV1*) { g_effectsOff = true; }
 
-void KEROSENE_CALL stateText(void*, char* out, uint32_t cap) {
-    const char* colour = g_kindHolds == colourWanted() ? ""
-                         : g_kindHolds < 0           ? " (in the race's pink: see the log)"
-                                                     : " (colour not changed: see the log)";
+// The State text. The arrows' count names the kind of the route they follow first: "Mission route: 48 arrows".
+void stateText(char* out, size_t cap) {
+    const char* colour = g_kindHolds == inEffect().colour ? ""
+                         : g_kindHolds < 0              ? " (in the race's pink: see the log)"
+                                                        : " (colour not changed: see the log)";
     const int arrows = int(g_run.arrows.size()), hints = int(g_near.arrows.size());
-    char shown[48];
-    if (hints) snprintf(shown, sizeof shown, "%d arrows, %d hints", arrows, hints);
-    else snprintf(shown, sizeof shown, "%d arrows", arrows);
+    const char* const route = solo::kKindNames[g_routeKind].route;
+    char shown[64];
+    if (hints) snprintf(shown, sizeof shown, "%s route: %d arrows, %d hints", route, arrows, hints);
+    else snprintf(shown, sizeof shown, "%s route: %d arrows", route, arrows);
     if (g_guard == 0) snprintf(out, cap, "Starting");
     else if (g_guard < 0) snprintf(out, cap, "Blocked: %s", g_blockReason);
     else if (!g_iconsSeen) snprintf(out, cap, "Waiting for the game");
@@ -1459,111 +1446,29 @@ void KEROSENE_CALL stateText(void*, char* out, uint32_t cap) {
     else snprintf(out, cap, "%s%s", shown, colour);
 }
 
+#include "solo.inc"
+
 }  // namespace
 
-// Freed while the add-on is started and not shut down (kerosene_addon_shutdown does all of this and more, and clears
-// g_api; Kerosene may be gone already, so g_api is only looked at): the route arrows hide what they can, then the log
-// closes. Nothing when the process is ending (reserved set): the game goes with all of it. Nothing of the arrows before
-// the game was seen to hold our chevron kind (after the guards, so its base is known): none was made.
+// Attached: the script and the key handler are registered with ViceHook; nothing else happens before the script's
+// first frame (solo.inc). Detached, by a plugin reload (Insert), the only way the plugin is freed while the game runs:
+// both are unregistered, then a change in the menu not yet saved is written (file calls only), the route arrows hide
+// what they can, and the log closes. Each of those three has its own flag, unset until the script's first frame has
+// run, and the arrows are not touched before the game was seen to hold our chevron kind (after the guards, so its base
+// is known): none was made. Nothing at all when the process is ending (reserved set): the game goes with all of it.
 extern "C" BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID reserved) {
-    if (reason == DLL_PROCESS_ATTACH) g_module = module;
-    if (reason != DLL_PROCESS_DETACH || reserved || !g_api) return TRUE;
+    if (reason == DLL_PROCESS_ATTACH) {
+        g_module = module;
+        scriptRegister(module, soloMain);
+        keyboardHandlerRegister(soloKey);
+        return TRUE;
+    }
+    if (reason != DLL_PROCESS_DETACH || reserved) return TRUE;
+    keyboardHandlerUnregister(soloKey);
+    scriptUnregister(module);
+    if (g_unsaved) saveNow(false);
     if (g_iconsSeen) arrowsUnloaded();
     if (g_log) fclose(g_log);
     g_log = nullptr;
     return TRUE;
 }
-
-extern "C" {
-KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAddonInfoV1* out) {
-    out->abi_major = KEROSENE_ADDON_ABI_MAJOR;
-    out->abi_minor = 1;
-    snprintf(out->id, sizeof out->id, "io.github.spysyweeb.route-arrows");
-    snprintf(out->name, sizeof out->name, "Route Arrows");
-    snprintf(out->version, sizeof out->version, "%s", kVersion);
-    return KEROSENE_OK;
-}
-
-// The page's title and the rows' labels are the keys of their saved values (Kerosene stores each under
-// "<page title>/<label>"): neither is to be renamed.
-KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* api) {
-    if (api->size < sizeof(KeroseneApiV1) || !KEROSENE_API_HAS(api, item_set_saved)) return KEROSENE_UNSUPPORTED_ABI;
-    g_readLo = g_readHi = 0;  // the region the last tick kept may be gone by now
-    g_api = api;
-    void* c = api->context;
-    // A run that Kerosene switched off for faults ended without shutdown, and its arrows are still out: take them away
-    // before the state is reset. The log and the clock are still that run's.
-    noteIconFault();  // that run may have ended inside one of the game's icon functions: none is called again
-    endArrows("restart");
-    resetState();
-    LARGE_INTEGER freq;
-    QueryPerformanceFrequency(&freq);
-    g_qpcToSec = 1.0 / double(freq.QuadPart);
-    if (!g_log) openLog();
-
-    const KeroMenu page = api->menu_create(c, "Route Arrows");
-    g_arrowsRow = kept(api->add_toggle(c, page, "Show Arrows",
-                                       "Lays arrows on the road along your GPS route: to your waypoint, or when you have set none, along a mission's or a race's route.",
-                                       g_set.arrows, onArrowsRow, nullptr));
-    kept(api->add_toggle(c, page, "In Missions",
-                         "Also shows the arrows along a mission's route, when you have set no waypoint. Off: no arrows on a mission's route.",
-                         g_set.missions, onSetting, &g_set.missions));
-    kept(api->add_toggle(c, page, "In Races",
-                         "Also shows the arrows in a race, along its route to the next checkpoint. Off: no arrows in races.",
-                         g_set.races, onSetting, &g_set.races));
-    api->add_header(c, page, "Look");
-    const char* colours[probe::kIconPresetCount];
-    for (int i = 0; i < probe::kIconPresetCount; ++i) colours[i] = probe::kIconPresets[i].label;
-    kept(api->add_list(c, page, "Colour",
-                       "The arrows' colour on the route to your waypoint. Route is the minimap's colour for it. The colours are the game's, so they follow its colour-blind settings.",
-                       colours, probe::kIconPresetCount, g_set.colour, onColour, reinterpret_cast<void*>(intptr_t(kRouteOwn))));
-    kept(api->add_list(c, page, "Mission Colour", "The arrows' colour on a mission's route. Race pink is the minimap's colour for it.",
-                       colours, probe::kIconPresetCount, g_set.missionColour, onColour, reinterpret_cast<void*>(intptr_t(kRouteMission))));
-    kept(api->add_list(c, page, "Race Colour",
-                       "The arrows' colour on a race's route (In Races). Race pink is the minimap's colour for it.",
-                       colours, probe::kIconPresetCount, g_set.raceColour, onColour, reinterpret_cast<void*>(intptr_t(kRouteRace))));
-    kept(api->add_float(c, page, "Size", "How big each arrow is. 2 is about 1.4 m wide.", g_set.size, probe::kChevronSizeLeast,
-                        probe::kChevronSizeMost, kSizeStep, "%.1f", onSize, nullptr));
-    kept(api->add_int(c, page, "Tilt", "How far the arrows lean back towards you, tip up. 0 lays them flat on the road.", g_set.tilt, 0,
-                      probe::kChevronTiltMost, kTiltStep, "%d\xC2\xB0", onTilt, nullptr));
-    kept(api->add_list(c, page, "Pulse",
-                       "The arrows pulse in a wave that runs away from you, so they are easier to see. Matches Your Speed: the wave draws away from you at the same pace however fast you drive. Constant: it runs along the road at one speed, so it slows against you as you speed up.",
-                       kPulseLabels, kPulseChoices, g_set.pulse, onPulse, nullptr));
-    api->add_header(c, page, "Where");
-    kept(api->add_int(c, page, "Distance",
-                      "How far ahead along the route the arrows reach. The game has about 70 arrows to give: 5 m apart they reach 335 m, and 500 m takes 8 m apart or more.",
-                      g_set.reach, probe::kArrowReachLeast,
-                      probe::kArrowReachMost, kReachStep, "%d m", onDistance, nullptr));
-    kept(api->add_int(c, page, "Spacing", "The gap between two arrows.", g_set.spacing, probe::kArrowSpacingLeast,
-                      probe::kArrowSpacingMost, kSpacingStep, "%d m", onSpacing, nullptr));
-    kept(api->add_list(c, page, "Lane Changes",
-                       "What the arrows do when you change lanes. Nudge Me Over: the first few arrows start in front of you and lead you onto the route, and the rest move when the game's route does. Follow The Route: they move when the game's route moves. Calm: they wait until the route has stayed in its new lane for two seconds, then glide over.",
-                       kLaneLabels, kLaneChoices, g_set.lane, onLane, nullptr));
-    kept(api->add_toggle(c, page, "Nearby Route Hints",
-                         "Also lays dimmer arrows on a later part of the route that passes within 60 m of you, such as the other side of a divided road, so you can see that the route comes back there.",
-                         g_set.hints, onSetting, &g_set.hints));
-    api->add_header(c, page, "When");
-    kept(api->add_toggle(c, page, "Only In A Vehicle", "Shows the arrows only while you are in a vehicle. Off: they also show on foot.",
-                         g_set.vehicleOnly, onSetting, &g_set.vehicleOnly));
-    kept(api->add_toggle(c, page, "Fade When Stopped",
-                         "Fades the arrows out when you have stood still for 10 seconds. They come back as soon as you move.",
-                         g_set.fadeStopped, onSetting, &g_set.fadeStopped));
-    api->add_header(c, page, "Status");
-    api->add_info(c, page, "State", "What the arrows are doing now.", stateText, nullptr);
-    api->register_tick(c, onTick, nullptr);
-    api->subscribe(c, KEROSENE_EVENT_EFFECTS_OFF, onEffectsOff, nullptr);
-    return KEROSENE_OK;
-}
-
-// Switched off in Kerosene, or Kerosene unloaded (Unload Kerosene): the arrows go, then everything is forgotten. A
-// plugin reload calls no shutdown (DllMain).
-KEROSENE_EXPORT void KEROSENE_CALL kerosene_addon_shutdown(void) {
-    g_readLo = g_readHi = 0;  // the region the last tick kept may be gone by now
-    endArrows("shutdown");
-    if (g_log) fclose(g_log);
-    g_log = nullptr;
-    resetState();
-    g_api = nullptr;
-}
-}
-

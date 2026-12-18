@@ -2,13 +2,18 @@ Route Arrows: third-party notices
 
 Route Arrows is MIT-licensed (see LICENSE). This file lists the third-party material that the built
 RouteArrows.asi contains or was made with, and reproduces each licence notice that its licence asks
-to be kept with copies.
+to be kept with copies. The ViceHook.dll of the with-ViceHook download is not part of
+RouteArrows.asi: its notices are in the files beside it (see the end of section 2).
 
 
-1. Kerosene's add-on header
+1. Kerosene
 
-RouteArrows.asi is built with include/kerosene_addon.h, the add-on header of Kerosene
-(https://github.com/ACDevkit/Kerosene), which is under the MIT License:
+Route Arrows began as an add-on for Kerosene (https://github.com/ACDevkit/Kerosene) and is no longer
+one: RouteArrows.asi no longer includes Kerosene's add-on header, and the only files of Kerosene's
+repository it is built with are the copy of the ViceHook SDK that section 2 names. Parts of it
+follow Kerosene's source: its guard against faults (src/addons.cpp), the place and size of its menu
+and the centring of its text, and the way it reads a controller for its open menu (src/ui.cpp).
+Kerosene is under the MIT License:
 
     MIT License
 
@@ -37,8 +42,8 @@ RouteArrows.asi is built with include/kerosene_addon.h, the add-on header of Ker
 
 RouteArrows.asi is built with the ViceHook SDK that ships with Kerosene in its sdk/vicehook folder:
 the headers nativecaller.h, main.h and types.h (from sdk/vicehook/inc), and the import library made
-from ViceHook.def, through which it calls ViceHook.dll. It contains no other ViceHook code, and
-ViceHook.dll is not part of this download. The SDK is under the MIT License:
+from ViceHook.def, through which it calls ViceHook.dll. It contains no other ViceHook code. The SDK
+is under the MIT License:
 
     MIT License
 
@@ -63,6 +68,11 @@ ViceHook.dll is not part of this download. The SDK is under the MIT License:
     SOFTWARE.
 
 ViceHook's generated natives.h, which is under CC BY 4.0 (see 3), is not used.
+
+The plain download, RouteArrows-<version>.zip, holds no ViceHook.dll. The other download,
+RouteArrows-<version>-with-ViceHook.zip, holds the official ViceHook 0.14.0's ViceHook.dll,
+unchanged, with ViceHook's own LICENSE and NOTICE.md beside it as ViceHook-LICENSE.txt and
+ViceHook-NOTICE.md, which cover what that file contains.
 
 
 3. The ids and names of the game's native functions

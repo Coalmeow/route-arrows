@@ -47,7 +47,7 @@ constexpr float kGroundAgainWithin = 250.f;       // ...only those this near the
                                                   // road yet, and the turn would be long in coming round to the near ones
 constexpr int kAimMax = 4;                        // slides aimed in one tick at most (Props::aim probes where each ends)
 constexpr int kArrowMost = 70;  // the most arrows there can be, three of them being passed or placed: the game's icons
-                                // give no more (the add-on's chevron records, less the hints')
+                                // give no more (the plugin's chevron records, less the hints')
 // The reach in effect, whole metres: the Distance row's, or where the arrows lie too close together for that, as far as
 // kArrowMost of them go at the Spacing row's (3 m apart 201 m, 5 m apart 335 m; the largest reach from 8 m apart on).
 constexpr int arrowReach(int reach, int spacing) { return std::min(reach, (kArrowMost - 3) * spacing); }
@@ -264,7 +264,7 @@ inline void keepBehind(const RouteLine& was, const RouteLine& now, V3 car, Route
     for (const V3& p : now.pts) lineAdd(out, p);
 }
 
-// The longest piece of the game's route seen in the routes read while the add-on was made: what keepBehind keeps lies
+// The longest piece of the game's route seen in the routes read while the plugin was made: what keepBehind keeps lies
 // within kSmoothHalf steps and one such piece behind the car, and the line the arrows lie on begins no further back
 // than that.
 constexpr float kRoutePieceMost = 28.f;
@@ -397,7 +397,7 @@ inline double turnWithin(const RouteLine& l, double from, double to, float over)
 
 // What the car's distance from the route, a metres, leaves of the nudge: how far aside the line may be bent at most (a
 // less kNudgeFrom, kNudgeMost at most), and the share of that left as the nudge falls away from kNudgeFrom + kNudgeMost
-// to none at kNudgeGone. nudgeStep multiplies them by the bend's share and the direction's, and the add-on's log takes
+// to none at kNudgeGone. nudgeStep multiplies them by the bend's share and the direction's, and the plugin's log takes
 // them to say why a nudge ended.
 inline double nudgeAside(double a) { return std::min(std::max(a - kNudgeFrom, 0.0), double(kNudgeMost)); }
 inline double nudgeGone(double a) {
@@ -899,7 +899,7 @@ ArrowTick stepArrows(ArrowRun& run, const RouteLine& line, const SlideRule& rule
 // ---- which of the game's routes the arrows follow -----------------------------------------------------------------------
 // The game keeps each route in a slot of its own: slot 0 holds the route to the player's waypoint, slot 1 the route to a
 // mission's objective, and in a race slot 1 holds the race's whole course and slot 2 the way from the car to the next
-// checkpoint. The add-on says which slots hold a route it may follow (one the game plans from the car); of those the
+// checkpoint. The plugin says which slots hold a route it may follow (one the game plans from the car); of those the
 // arrows follow the waypoint's first, as the player's own choice, then the others from the highest slot down, as the
 // game's own lookup of its top route goes. The game empties a slot for a moment each time it plans that route anew, so
 // the arrows go over to a slot that comes later in that order only once the one they follow has held no route for
@@ -940,7 +940,7 @@ inline int routeSlot(SlotChoice& c, unsigned usable, double now) {
 
 // ---- when the arrows are not wanted -------------------------------------------------------------------------------------
 // The rows Only In A Vehicle and Fade When Stopped say when the arrows are not wanted: on foot, or once what they follow
-// has stood still for kIdleAfter. Then the add-on gives every arrow and hint up at once, to fade out over kIdleFade (a calm
+// has stood still for kIdleAfter. Then the plugin gives every arrow and hint up at once, to fade out over kIdleFade (a calm
 // fade, not kCrossFade's swap), and steps both runs with nothing to lie on, so nothing is laid until they are wanted again.
 constexpr double kIdleFade = 1.0;    // seconds an arrow given up because the arrows are not wanted takes to fade out
 constexpr double kIdleAfter = 10.0;  // seconds of standing still after which they are not wanted
@@ -956,7 +956,7 @@ struct Idle {
 
 // One step of the watch at the time `now`, what the arrows follow being at pos: whether it has stood still for
 // kIdleAfter. A move further than kIdleRoom from where the standing began ends it at once, and a new watch starts there,
-// as one does at the first step. The add-on runs no step while the game is paused, and starts a new watch after a pause.
+// as one does at the first step. The plugin runs no step while the game is paused, and starts a new watch after a pause.
 inline bool idleStep(Idle& w, V3 pos, double now) {
     if (w.since < 0 || flatDist(pos, w.at) > kIdleRoom) w = Idle{pos, now, false};
     w.idle = now - w.since >= kIdleAfter;

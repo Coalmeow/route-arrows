@@ -1,41 +1,107 @@
 # Route Arrows
 
-A [Kerosene](https://github.com/ACDevkit/Kerosene) add-on for GTA VI that lays the game's own race arrows on the road
-along your GPS route, so you can follow the route without watching the minimap.
+A plugin for GTA VI that lays the game's own race arrows on the road along your GPS route, so you can follow the route
+without watching the minimap. It runs on [ViceHook](https://github.com/0x000NULL/vicehook) and needs no other mod.
 
-Version 0.8.0. It works with **one game build only** (Xbox Series title build 1794606036). On any other build it
+Version 0.9.0. It works with **one game build only** (Xbox Series title build 1794606036). On any other build it
 does not start, and says why in its log.
+
+Up to 0.8.0 Route Arrows was an add-on for [Kerosene](https://github.com/ACDevkit/Kerosene). It no longer is one. If
+you use Kerosene as well, read [If you also use Kerosene](#if-you-also-use-kerosene).
 
 ## What it does
 
 - Follows the route to your waypoint, or a mission's route when you have set no waypoint, or in a race the race's
   route to its next checkpoint. A waypoint set during a mission or a race takes over at once; two seconds after it is
-  reached or cleared, the arrows go back to the mission's or the race's route. Missions and races each have a switch
-  (In Missions, In Races) at the top of the menu, under Show Arrows.
+  reached or cleared, the arrows go back to the mission's or the race's route. Each of the three kinds of route has
+  its own tab in the menu, with its own values, Show Arrows among them.
 - Lays arrows along the route ahead of you, 3 to 10 m apart and up to 500 m ahead. The game has about 70 arrows to
   give, so 5 m apart they reach 335 m, and 500 m takes 8 m apart or more.
 - The arrows lie on the road and follow its slope. They can also lean back towards you, tip up, by up to 80 degrees.
 - They pulse in a wave that runs away from you. The wave can keep the same pace against you however fast you drive,
   run at one speed along the road, or be off.
-- Ten colours, all taken from the game's own colour table, so they follow its colour-blind settings. A mission's route
-  and a race's have a colour row each, Race pink by default, which is the minimap's colour for both.
+- Ten colours, all taken from the game's own colour table, so they follow its colour-blind settings. Each kind of
+  route has its own: Route on your waypoint's route and Race pink on a mission's and a race's by default, the
+  minimap's colours for them.
 - When you change lanes, the first few arrows can start in front of you and lead you back onto the route.
 - Dimmer arrows show where a later part of the route passes close by, such as the other side of a divided road.
 - The arrows show only while you are in a vehicle, and fade out when you have stood still for 10 seconds. Both can be
   switched off.
 
-## Settings
+## Install
 
-All settings are rows under **Addons > Route Arrows** in Kerosene's menu, and Kerosene keeps them between sessions.
+Route Arrows runs on [ViceHook](https://github.com/0x000NULL/vicehook). Each release on the
+[Releases](https://github.com/SpysyWeeb/route-arrows/releases) page has two downloads. Take the one that fits you.
+
+**New to mods, or no ViceHook yet:** take `RouteArrows-<version>-with-ViceHook.zip`. It holds the plugin and the
+official ViceHook 0.14.0, unchanged.
+
+1. Find the mods folder: `%LOCALAPPDATA%\larp\mods` for larp, `%LOCALAPPDATA%\victory\mods` for VIctory and its
+   forks (make the `mods` folder if it is not there). For other layers, ViceHook's
+   [install guide](https://github.com/0x000NULL/vicehook/blob/v0.14.0/docs/INSTALL.md) says where it is. If the
+   folder already holds a `ViceHook.dll`, take the other download instead: this one would replace that file.
+2. Close the game, because it loads ViceHook only when it starts. Then unzip the download into the mods folder.
+3. Start the game.
+
+**ViceHook is already there** (another mod brought it, or Kerosene, which ships its own build): take
+`RouteArrows-<version>.zip`.
+
+1. Take `RouteArrows.asi` out of it and copy it into the mods folder, beside `ViceHook.dll`. Keep the `ViceHook.dll`
+   you have. Keep only one `RouteArrows.asi` there.
+2. Start the game, or press **Insert** if it is running.
+
+You can also build `RouteArrows.asi` yourself (below).
+
+Route Arrows needs ViceHook 0.2.0 or newer. The menu reads a controller best on a ViceHook it can ask: the official
+0.9.1 or newer, or the build that ships with Kerosene. On an older one it uses the buttons ViceHook passes to plugins.
+
+A corner message says when it is ready and which key opens its menu. The arrows are on from the start: set a
+waypoint and drive.
+
+## The menu
+
+**F11** opens and closes the menu, until you choose another key for it (Menu Key, below). Only the keyboard opens
+it. Once it is open, use the keyboard or a controller.
+
+The menu has four tabs. **Waypoint**, **Missions** and **Races** are one for each kind of route the arrows follow:
+the route to your waypoint, a mission's route and a race's. They hold the same rows, and each kind of route has its
+own values, so the arrows on a race's route can look and behave differently from those on your waypoint's.
+**About** holds the menu key and a few facts about the plugin.
+
+| | Keyboard | Controller |
+|---|---|---|
+| Change tab | Q, E | LB, RB (L1, R1) |
+| Choose a row | Up, Down | D-pad up, down |
+| Change it | Left, Right | D-pad left, right |
+| Set a new menu key (About tab) | Enter | A (Cross) |
+| Close the menu | the menu key, Esc or Backspace | B (Circle) |
+
+Hold a direction to keep stepping; Q, E and the bumpers change one tab a press. While the menu is open, the game gets
+no keyboard input and none of the D-pad, A and B. **The game also gets the bumpers**, because ViceHook can keep only
+the D-pad, A and B from it: a bumper pressed to change tabs also does what it does in the game. The sticks, the
+triggers and the other buttons still reach the game, so you can keep driving. The two buttons at the ends of the tab
+line and the line at the bottom of the menu name the keys of what you used last: the keyboard, an Xbox controller or
+a PlayStation controller. To tell a PlayStation controller from the others the menu needs ViceHook 0.12.0 or newer;
+an older one gets the Xbox names.
+
+A controller works in the menu when ViceHook can read it: Xbox controllers, and whatever Steam Input or DS4Windows
+shows as one; under larp, also the controllers larp reads itself, PlayStation ones among them. A controller that
+ViceHook cannot read does nothing in the menu. The keyboard always works.
+
+**The About tab** shows the menu key, the plugin's version, the ViceHook it runs on, the names of its settings file
+and its log, and its home page. Its first line, **Menu Key**, changes the key that opens the menu. Press Enter (or A)
+on it, then the new key on the keyboard, with no Shift, Ctrl, Alt or Windows key held. Esc, Backspace or B leaves the
+key as it is. The menu's own keys (Q and E among them), Shift, Ctrl, Alt, the Windows keys and ViceHook's own two
+keys cannot be the menu key.
+
+The values and the menu key are kept in `RouteArrows.ini`, beside `RouteArrows.asi`. In that file `Menu Key`, at the
+top, names the key, for example `Menu Key = Home`. Below it the sections `[Waypoint]`, `[Missions]` and `[Races]` each
+hold one kind of route's rows. Edit the file with the game closed, or press **Insert** after you save it.
 
 | Row | Choices | Default |
 |---|---|---|
 | Show Arrows | on, off | on |
-| In Missions | on, off | on |
-| In Races | on, off | on |
-| Colour | Route, White, Yellow, Orange, Red, Pink, Purple, Blue, Green, Race pink | Route (the minimap route's colour) |
-| Mission Colour | the same | Race pink (the minimap's colour for a mission's route) |
-| Race Colour | the same | Race pink (the minimap's colour for a race's route) |
+| Colour | Route, White, Yellow, Orange, Red, Pink, Purple, Blue, Green, Race pink | Route on Waypoint, Race pink on Missions and Races |
 | Size | 1 to 5 | 2 (about 1.4 m wide) |
 | Tilt | 0 to 80 degrees | 0 (flat on the road) |
 | Pulse | Off, Matches Your Speed, Constant | Matches Your Speed |
@@ -50,19 +116,52 @@ All settings are rows under **Addons > Route Arrows** in Kerosene's menu, and Ke
 move when the game's route does. Follow The Route: they move when the game's route moves. Calm: they wait until the
 route has stayed in its new lane for two seconds, then glide over.
 
-**Turn Everything Off** in Kerosene also switches Show Arrows off, and it stays off until you switch it on again. The
-**State** row at the bottom of the page says what the arrows are doing.
+The **State** line at the bottom of the menu says what the arrows are doing.
+
+The menu and the corner messages are drawn in ViceHook's overlay, a separate window over the game. On Linux under
+Wayland it may not show unless the game runs borderless (Alt+Enter); Kerosene's
+[Known limits](https://github.com/ACDevkit/Kerosene/blob/main/docs/KNOWN-LIMITS.md) lists more ways. The arrows
+themselves need no overlay, so they work either way, with the defaults or with the values in `RouteArrows.ini`.
+
+## If you also use Kerosene
+
+Route Arrows and Kerosene can share a mods folder. Neither needs the other, and Route Arrows no longer shows under
+Kerosene's Addons.
+
+- Kerosene ships its own build of `ViceHook.dll`. Take the download without ViceHook, `RouteArrows-<version>.zip`,
+  and do not replace that file.
+- **F11 is also Kerosene's Noclip key**, unless you changed it. With both installed, one press opens the Route Arrows
+  menu and switches Noclip. Give one of them another key: Noclip's in Kerosene under Settings > Hotkeys, or the
+  menu's with Menu Key in the Route Arrows menu. Route Arrows says this once in a corner message, and in its log at
+  every start, while its menu key is F11.
+- Coming from 0.8.0, your settings start at their defaults: the values Kerosene kept for the add-on are not carried
+  over. The old log folder, `Kerosene/addons/io.github.spysyweeb.route-arrows/` under the mods folder, is no longer
+  used and can be deleted.
+- Kerosene's **Turn Everything Off** no longer switches the arrows off. Use Show Arrows on each route tab of the Route
+  Arrows menu.
+- Open one menu at a time. Both follow the same keys and controller buttons, so with both open one press moves both.
 
 ## Status
 
 Driven in the game and working: the arrows along a waypoint's route, following the road's slope, the tilt, the lane
 change nudge, and a reach of 335 m. New in 0.8.0 and working: a mission's route, and a race's route to its next
 checkpoint, each in its own colour; a waypoint set during a mission taking over and handing back; the arrows clearing
-at a race's finish; and the In Missions switch.
+at a race's finish; and a mission's arrows switched off and on (0.8.0's In Missions switch, now Show Arrows on the
+Missions tab).
 
 Driven briefly with no fault, but not yet judged: the Pulse row's Matches Your Speed (new in 0.7.6).
 
-New in 0.8.0 and not yet tried: switching In Races off during a race.
+Not yet tried: switching a race's arrows off during a race (Show Arrows on the Races tab).
+
+New in 0.9.0, driven in the game and working: the plugin on its own, with its tabbed menu (opened from the keyboard,
+used with the keyboard and with a controller); the arrows along a waypoint's route with the Waypoint tab's values, and
+their colour changed while they were out; the menu key changed in the menu; and `RouteArrows.ini`. New in 0.9.0 and
+not yet tried in the game: a mission's and a race's route with their own tabs' values, and one kind's arrows switched
+off. Until 0.8.0 everything was driven as a Kerosene add-on. The mouse does nothing in the menu, and VISE is not
+supported.
+
+0.9.0 was driven on the official ViceHook 0.14.0, the one in the with-ViceHook download. Everything before it was
+driven on the ViceHook build that ships with Kerosene 0.12.1.
 
 The arrows follow only a route the game has planned, the line the minimap draws. Some missions mark where to go with
 a marker on the minimap and plan no route to it; there are no arrows then, until you set a waypoint or the mission
@@ -70,19 +169,6 @@ plans a route.
 
 Beyond about 200 m the game often has no road loaded yet. Arrows placed there lie level, a little above the route's
 height, and are set down on the road once it has loaded.
-
-## Install
-
-Download the newest `RouteArrows-<version>.zip` from the
-[Releases](https://github.com/SpysyWeeb/route-arrows/releases) page and take `RouteArrows.asi` out of it, or build it
-yourself (below).
-
-You need Kerosene installed and working. Copy `RouteArrows.asi` into the folder that holds `Kerosene.asi`, then
-restart the game or press **Insert**. Kerosene's own guide covers where that folder is for each loader:
-[Using addons](https://github.com/ACDevkit/Kerosene/blob/main/docs/ADDONS.md).
-
-It is tested under Kerosene 0.12.1-alpha and built with Kerosene's add-on header of ABI 1.1. An older Kerosene may
-show it as rejected.
 
 ## What it touches
 
@@ -99,34 +185,51 @@ show it as rejected.
   switched off or unloaded.
 - When a plugin reload (Insert) unloads it without switching it off, it hides its arrows where they lie by setting
   their strength to 0, and its next start removes them.
-- It writes a log, `RouteArrows.log`, in `Kerosene/addons/io.github.spysyweeb.route-arrows/` under the mods folder (or
-  beside `RouteArrows.asi` if Kerosene gives it no folder).
+- It registers a script and a key handler with ViceHook. The script runs the arrows and the menu. While the menu is
+  open it keeps the keyboard, and a controller's D-pad, A and B, from the game. It learns which of those buttons and
+  the bumpers are down from ViceHook: it asks ViceHook each frame while the menu is open, or, on an older ViceHook that
+  cannot be asked, takes them as ViceHook passes them to its key handler. When a button reaches the menu it also asks
+  ViceHook, where it can, what kind of controller that was, to name its buttons.
+- It reads and writes `RouteArrows.ini` and writes a log, `RouteArrows.log`, both beside `RouteArrows.asi`.
+- It looks whether a file named `Kerosene.asi` lies in that folder, for the note about F11 above. It does not open
+  that file and does nothing else with Kerosene.
 
 ## Build
 
-The build is a cross-build on Linux: `./build.sh` first runs the tests of the add-on's logic natively
-(`test_core.cpp`, about 15 million checks), then builds `build/RouteArrows.asi` with clang-cl and lld-link.
+The build is a cross-build on Linux: `./build.sh` first runs the tests of the plugin's logic natively
+(`test_core.cpp`, about 16 million checks), then builds `build/RouteArrows.asi` with clang-cl and lld-link.
 
-It needs LLVM, a checkout of [Kerosene](https://github.com/ACDevkit/Kerosene) for the add-on header and the ViceHook
-SDK, and an MSVC sysroot in the layout clang-cl's `-winsysroot` takes. The top of `build.sh` says how to tell it where
-they are.
+It needs LLVM, the ViceHook SDK (its headers and `ViceHook.def`; the copy in a checkout of
+[Kerosene](https://github.com/ACDevkit/Kerosene), under `sdk/vicehook`, is the one it is built with), and an MSVC
+sysroot in the layout clang-cl's `-winsysroot` takes. The top of `build.sh` says how to tell it where they are.
 
 `build.sh` does not run while a wineserver is running, so that it does not compete with a running game. Set
 `BUILD_WHILE_GAME_RUNS=1` in the environment to build anyway.
 
-A Windows build with Visual Studio, in the way of Kerosene's own example add-ons, should also work but has not been
-tried.
+A build on Windows with Visual Studio has not been tried.
+
+`python3 -I package.py` packs a release from the build: `RouteArrows-<version>.zip`,
+`RouteArrows-<version>-with-ViceHook.zip` and `SHA256SUMS.txt`, in `build/release-<version>/`. For the zip with
+ViceHook it downloads one fixed ViceHook release, named at the top of `package.py`, into `build/vicehook/`, and uses
+it only when its SHA-256 is the one written there. It needs only Python 3.
 
 | File | What it holds |
 |---|---|
-| `route_probe.cpp` | The add-on: the menu rows, the game calls, the tick |
+| `route_probe.cpp` | The plugin: the game calls, the tick, the settings' setters |
 | `probe_core.h` | The logic, free of game calls: the line ahead, placing, sliding and fading arrows, the nudge, the wave |
-| `icons.inc` | The game's icon system as the add-on uses it |
-| `test_core.cpp` | Tests of `probe_core.h` |
+| `icons.inc` | The game's icon system as the plugin uses it |
+| `solo.inc` | Its side on ViceHook: the script, the menu, the keyboard and the controller, `RouteArrows.ini` |
+| `solo_core.h` | The logic of the menu and the settings, free of Windows and game calls: the rows, the ini, the menu key, the controller's buttons |
+| `test_core.cpp` | Tests of `probe_core.h` and `solo_core.h` |
+| `package.py` | The release's two zips, with and without ViceHook, and their checksums |
 
 ## Credits
 
-- [Kerosene](https://github.com/ACDevkit/Kerosene) and its add-on API, and the ViceHook SDK that ships with it.
+- [ViceHook](https://github.com/0x000NULL/vicehook) and its SDK. The with-ViceHook download carries its official
+  `ViceHook.dll`, unchanged.
+- [Kerosene](https://github.com/ACDevkit/Kerosene). Route Arrows began as a Kerosene add-on, and it is built with
+  the copy of the ViceHook SDK that ships with Kerosene. The place and size of its menu, its guard against faults
+  and its way of reading a controller follow Kerosene's source.
 - [gta6-gps-hud](https://github.com/garuspl/gta6-gps-hud), a standalone plugin with the same aim. The tilt and taking
   the road's slope from the ground call were its ideas, and so was following, in a race, the route that starts nearest
   the car. No code was taken from it.
@@ -136,4 +239,5 @@ tried.
 MIT. See [LICENSE](LICENSE).
 
 The third-party material that the built file contains or was made with is listed, with its licences, in
-[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). The `ViceHook.dll` of the with-ViceHook download comes with
+ViceHook's own `LICENSE` and `NOTICE.md` beside it, as `ViceHook-LICENSE.txt` and `ViceHook-NOTICE.md`.
