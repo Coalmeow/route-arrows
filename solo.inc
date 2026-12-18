@@ -155,11 +155,13 @@ void runPiece(void* p) {
     }
 }
 
-// A piece run under the guard, and its fault logged: the fault's code, or 0.
+// A piece run under the guard, and its fault logged: the fault's code, or 0. After a fault, whatever it was, no region
+// of the game's memory kept by readMem is trusted: all are dropped.
 unsigned guarded(Piece& piece) {
     const unsigned code = sehCall(runPiece, &piece);
     if (code == EXCEPTION_ACCESS_VIOLATION) plog("the %s faulted (access violation)", piece.name);
     else if (code) plog("the %s faulted (exception 0x%08X)", piece.name, code);
+    if (code) probe::regionsDrop(g_regions);
     return code;
 }
 
@@ -167,7 +169,7 @@ unsigned guarded(Piece& piece) {
 // still allowed. After a fault inside the game's icons the plugin's own latches (noteIconFault) leave the rest, as they
 // do for the tick.
 void endForStop() {
-    g_readLo = g_readHi = 0;  // the region the last tick kept may be gone by now
+    probe::regionsDrop(g_regions);  // the regions kept may be gone by now
     endArrows("faults");
 }
 

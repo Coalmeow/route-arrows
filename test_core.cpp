@@ -2,10 +2,13 @@
 #include "probe_core.h"
 #include "solo_core.h"
 
+#include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <set>
@@ -167,15 +170,16 @@ static void checkLine() {
     CHECK(last == 1);
     // The most arrows there can be on the route: every one within the default reach at the closest spacing; no more at
     // any reach and spacing the rows allow, with the reach in effect (arrowReach): the Distance row's, or as far as
-    // that many arrows go where they lie too close together for it. The largest reach takes arrows 8 m apart or more.
+    // that many arrows go where they lie too close together for it. The largest reach takes arrows 9 m apart or more.
     CHECK(kArrowMost == mostAt(kArrowReachDefault, kArrowSpacingLeast) && kArrowMost == 70);
     for (int reach = kArrowReachLeast; reach <= kArrowReachMost; ++reach)
         for (int spacing = kArrowSpacingLeast; spacing <= kArrowSpacingMost; ++spacing) {
             const int now = arrowReach(reach, spacing);
             CHECK(mostAt(float(now), float(spacing)) <= kArrowMost && (now == reach || (now < reach && now == (kArrowMost - 3) * spacing)));
         }
-    CHECK(arrowReach(500, 3) == 201 && arrowReach(500, 5) == 335 && arrowReach(500, 7) == 469 && arrowReach(500, 8) == 500);
-    CHECK(arrowReach(500, 10) == 500 && arrowReach(200, 3) == 200 && arrowReach(50, 10) == 50 && kArrowReachMost == 500);
+    CHECK(arrowReach(600, 3) == 201 && arrowReach(600, 5) == 335 && arrowReach(600, 7) == 469);
+    CHECK(arrowReach(600, 8) == 536 && arrowReach(600, 9) == 600 && arrowReach(600, 10) == 600);
+    CHECK(arrowReach(200, 3) == 200 && arrowReach(50, 10) == 50 && kArrowReachMost == 600);
     // The size: an arrow goes as the car's front reaches its near end, half its length at that size before its middle;
     // the first arrow of a fresh line is laid beyond that for the longest car and the largest size.
     CHECK(near(goneAt(2.f, 1.f), 2.225, 1e-6) && near(goneAt(kNoseDefault, kChevronSizeDefault), 2.95, 1e-6));
@@ -468,8 +472,9 @@ static std::vector<probe::V3> roadPoints() {
 // coming up to: those less than nose + kArrowFade + spacing along the route ahead of it. Arrows round the hairpin
 // further on (22 m or more along the route with the car at its entry, 130 m or more with the car on the first straight
 // or in the bend) can have their planes crossed by the car and fade, even to nothing and back; the front-only rule keeps
-// them, and they go when the car comes up to them. The route never moves, so no arrow ever moves or is given up. The
-// line is read as the plugin reads it for the reach, and no arrow is ever laid beyond the reach.
+// them, and they go when the car comes up to them. The route never moves, so no arrow ever moves or is given up, nor is
+// one laid beside the line (r.beside). The line is read as the plugin reads it for the reach, and no arrow is ever laid
+// beyond the reach.
 static void checkDrive(float spacing, int spawnEvery, double nose, float reach) {
     using namespace probe;
     const std::vector<V3> pts = roadPoints();
@@ -501,6 +506,7 @@ static void checkDrive(float spacing, int spawnEvery, double nose, float reach) 
             const ArrowTick r = step(run, line, car, spacing, nose, props, reach);
             placed += r.placed;
             CHECK(r.gaveUp == 0 && r.sliding == 0 && props.moved.empty() && run.leaving.empty() && run.farSince < 0);
+            CHECK(r.beside == 0 && r.besideLeft == 0);
             if (t > 0) {  // (g) standing still changes nothing
                 CHECK(props.calls() == 0 && !r.starved);
                 ++standing;
@@ -554,10 +560,11 @@ static void checkDrive(float spacing, int spawnEvery, double nose, float reach) 
 // ---- the straight road of the route-change tests ----
 const probe::V3 kO{-4323.f, -2043.5f, 18.9f};  // its start
 
-// A route straight north from kO for 400 m, a point every 10 m, `side` metres to the right of the one through kO.
-static std::vector<probe::V3> straightRoute(float side) {
+// A route straight north from kO for `metres` (400 unless given), a point every 10 m, `side` metres to the right of the
+// one through kO.
+static std::vector<probe::V3> straightRoute(float side, int metres = 400) {
     std::vector<probe::V3> v;
-    for (int i = 0; i <= 40; ++i) v.push_back({kO.x + side, kO.y + 10.f * float(i), kO.z});
+    for (int i = 0; i <= metres / 10; ++i) v.push_back({kO.x + side, kO.y + 10.f * float(i), kO.z});
     return v;
 }
 
@@ -749,21 +756,22 @@ static void checkLeave(float spacing, double turnDeg, double nose) {
 
 // The Distance row at its most. A route straight north from kO for 1500 m, a point every 10 m; the car driven along it
 // 1 m a step from 20 m to 700 m, the game trimming the route's head as it goes, the line read and made as the plugin
-// does for the reach in effect (arrowReach): 201 m with the arrows 3 m apart, 335 m at 5 m, the row's 500 m from 8 m
-// on. The line ahead never has more than kAheadPoints points (its work 2 kSmoothHalf more), and at 500 m it comes
-// within 40 of that. No arrow ever slides, is given up or is left far behind, and no place goes unfilled; there are
-// never more than kArrowMost, and the list never outgrows the room the plugin gives it. No arrow lies beyond the reach
-// in effect, and once the line is laid out (the arrows come kArrowPlaceMax a step) the farthest lies within a spacing
-// of it. Then, the car standing, the route moves a lane (3.5 m) to the right: the domino takes every arrow of the long
-// line across, the farthest starting as long after the nearest as the front takes to run from the one to the other at
-// kSlideDomino.speed (within two steps); none is given up or laid, all end on the new route, and no domino runs on.
+// does for the reach in effect (arrowReach): 201 m with the arrows 3 m apart, 335 m at 5 m, 536 m at 8 m, the row's
+// 600 m from 9 m on. The line ahead never has more than kAheadPoints points (its work 2 kSmoothHalf more), and at 600 m
+// it comes within 40 of that. No arrow ever slides, is given up or is left far behind, and no place goes unfilled;
+// there are never more than kArrowMost, and the list never outgrows the room the plugin gives it. No arrow lies beyond
+// the reach in effect, and once the line is laid out (the arrows come kArrowPlaceMax a step) the farthest lies within a
+// spacing of it. Then, the car standing, the route moves a lane (3.5 m) to the right: the domino takes every arrow of
+// the long line across, the farthest starting as long after the nearest as the front takes to run from the one to the
+// other at kSlideDomino.speed (within two steps); none is given up or laid, all end on the new route, and no domino
+// runs on.
 static void checkLongReach(float spacing, double nose) {
     using namespace probe;
     std::vector<V3> pts;
     for (int i = 0; i <= 150; ++i) pts.push_back({kO.x, kO.y + 10.f * float(i), kO.z});
     const float reach = float(arrowReach(kArrowReachMost, int(spacing)));
-    CHECK(reach == (spacing >= 8.f ? float(kArrowReachMost) : float(kArrowMost - 3) * spacing));
-    RouteLine raw{}, kept{}, was{}, ahead{};
+    CHECK(reach == (spacing >= 9.f ? float(kArrowReachMost) : float(kArrowMost - 3) * spacing));
+    RouteLine raw{}, kept{}, was{}, eased{}, ahead{};
     std::vector<V3> work;
     ArrowRun run;
     run.arrows.reserve(kArrowMost);
@@ -775,7 +783,7 @@ static void checkLongReach(float spacing, double nose) {
         const V3 car = carNorth(y);
         readLine(pts, size_t(std::floor((y - 5.0) / 10.0)), raw, reach);
         std::swap(kept, was);
-        lineAhead(was, raw, car, reach, kept, ahead, work);
+        lineAhead(was, raw, car, reach, kept, eased, ahead, work);
         CHECK(ahead.pts.size() <= kAheadPoints && work.size() <= kAheadPoints + 2 * kSmoothHalf);
         points = std::max(points, ahead.pts.size());
         const ArrowTick r = step(run, ahead, car, spacing, nose, props, reach);
@@ -998,7 +1006,7 @@ static void checkTwoLanesBack(float spacing, double nose) {
 }
 
 // Under the threshold: the route moves 0.8 m to the right, the car standing: not a call. Then, the car driving on, no
-// arrow moves, those out stay 0.8 m from the new route, and the new ones are laid on it.
+// arrow moves, those out stay 0.8 m from the new route, and the new ones are laid on it, none beside it (r.beside).
 static void checkUnderThreshold(float spacing, double nose) {
     using namespace probe;
     const std::vector<V3> b = straightRoute(0.8f);
@@ -1020,6 +1028,7 @@ static void checkUnderThreshold(float spacing, double nose) {
         readBehind(b, y, line);
         const ArrowTick r = step(run, line, carNorth(y), spacing, nose, props);
         CHECK(props.moved.empty() && r.sliding == 0 && r.gaveUp == 0 && run.leaving.empty());
+        CHECK(r.beside == 0 && r.besideLeft == 0);
         for (int p : props.hid) old.erase(p);
         laid += r.placed;
         for (const PlacedArrow& p : run.arrows)
@@ -1333,6 +1342,76 @@ static void checkSlideEnds(const probe::ArrowRun& run, const SimProps& props, co
     }
 }
 
+// The arrows laid in a step, the last r.placed of the run's: while the line's last arrow before them waits off its
+// place (it does not slide, has not moved since it was laid, and lies more than kSlideFrom to one side of the line),
+// each lies as far to that side (within 1e-3), and r.beside counts them all and r.besideLeft is that side; else each
+// lies on the line, and both are 0. Either way each lies a spacing beyond the arrow before it along the line, in line
+// with it. Returns how many were laid beside.
+static int checkLaid(const probe::ArrowRun& run, const probe::ArrowTick& r, const SimProps& props,
+                     const probe::RouteLine& line, float spacing) {
+    using namespace probe;
+    const std::vector<PlacedArrow>& v = run.arrows;
+    CHECK(r.placed >= 0 && size_t(r.placed) <= v.size());
+    const size_t from = v.size() - std::min(v.size(), size_t(std::max(r.placed, 0)));
+    double left = 0, along = 0;
+    if (from > 0) {
+        const PlacedArrow& last = v[from - 1];
+        const double side = sideOf(line, last.pos, &along, nullptr);
+        if (!last.sliding && props.firstMove[size_t(last.prop)] < 0 && std::fabs(side) > kSlideFrom) left = side;
+    }
+    const int beside = left != 0 ? int(v.size() - from) : 0;
+    CHECK(r.beside == beside && (beside > 0 ? near(r.besideLeft, left, 1e-3) : r.besideLeft == 0));
+    for (size_t j = from; j < v.size(); ++j) {
+        const double before = along;
+        CHECK(near(sideOf(line, v[j].pos, &along, nullptr), left, 1e-3));
+        if (j > 0) CHECK(near(along - before, spacing, 1e-3));
+    }
+    return beside;
+}
+
+// Whether every arrow laid in a step lies in the old lane of the route-change tests: on the straight route north
+// through kO.
+static bool laidInOldLane(const probe::ArrowRun& run, const probe::ArrowTick& r) {
+    const std::vector<probe::PlacedArrow>& v = run.arrows;
+    for (size_t j = v.size() - std::min(v.size(), size_t(std::max(r.placed, 0))); j < v.size(); ++j)
+        if (std::fabs(double(v[j].pos.x) - kO.x) >= 1e-3) return false;
+    return true;
+}
+
+// The arrows laid beside the line in a drive, each with the arrow before it in route order when it was laid: the step
+// each was laid in and the step of each one's first move (-1: none yet), read from the props after every step until
+// the car passes the arrow, which it may only once the arrow has moved, and its prop is free to be laid again.
+struct BesideLog {
+    struct Seen {
+        int laid, moved;  // laid: -1 for an arrow laid before it was followed
+    };
+    std::vector<Seen> seen;                        // every arrow followed
+    std::vector<std::pair<size_t, size_t>> pairs;  // the arrow before and the one laid beside, as places in `seen`
+    std::map<int, size_t> out;                     // the props of the arrows followed that are still out
+    // After a step that laid `beside` arrows beside the line, the last of the run's (checkLaid).
+    void step(const probe::ArrowRun& run, const SimProps& props, int beside) {
+        for (int p : props.hid) {
+            const auto it = out.find(p);
+            if (it == out.end()) continue;
+            CHECK(seen[it->second].moved >= 0);
+            out.erase(it);
+        }
+        for (const auto& o : out)
+            if (seen[o.second].moved < 0) seen[o.second].moved = props.firstMove[size_t(o.first)];
+        const size_t n = run.arrows.size();
+        for (size_t j = n - size_t(beside); j < n && j > 0; ++j) {
+            const int before = run.arrows[j - 1].prop, prop = run.arrows[j].prop;
+            if (!out.count(before)) {
+                out[before] = seen.size();
+                seen.push_back({-1, props.firstMove[size_t(before)]});
+            }
+            out[prop] = seen.size();
+            seen.push_back({props.now, props.firstMove[size_t(prop)]});
+            pairs.push_back({out[before], out[prop]});
+        }
+    }
+};
+
 // The step, counted from the route's move (0: the step that sees it), in which an arrow `ahead` metres before the car
 // starts when the domino starts at one `first` metres ahead: the front lies kSlideDomino.speed's step beyond the first in
 // the step that sees it and moves on that much each step.
@@ -1391,8 +1470,9 @@ static void checkDomino(float spacing, double nose) {
 
 // The domino with the car driving at 30 m/s: the route moves a lane to the right as it drives. The front, which runs
 // ahead of the car, reaches every arrow out at the change before the car does: each one moves before it is passed, the
-// farthest sooner than the front, at kSlideDomino.speed, would take to run the reach. None is given up, the new ones are
-// laid on the new route, and in the end every arrow lies on it.
+// farthest sooner than the front, at kSlideDomino.speed, would take to run the reach. None is given up; a new one is
+// laid on the new route, or, while the line's last arrow waits, beside it in line with that arrow (checkLaid), and at
+// least one is laid so; in the end every arrow lies on the new route.
 static void checkDominoDriving(float spacing, double nose) {
     using namespace probe;
     double y = 50;
@@ -1405,7 +1485,7 @@ static void checkDominoDriving(float spacing, double nose) {
     const std::vector<V3> b = straightRoute(3.5f);
     RouteLine line{};
     const int from = props.now + 1;
-    int last = -1;
+    int last = -1, beside = 0;
     for (int k = 0; k < 300; ++k) {
         y += 0.5;
         readBehind(b, y, line);
@@ -1422,12 +1502,10 @@ static void checkDominoDriving(float spacing, double nose) {
             if (it != out.end() && it->second < 0) it->second = props.now;
             if (m.first == farthest && last < 0) last = props.now;
         }
-        for (int p : props.placed) {
-            const PlacedArrow* a = byProp(run.arrows, p);
-            CHECK(a != nullptr && project(line, a->pos).off < 1e-3);
-        }
+        beside += checkLaid(run, r, props, line, spacing);
     }
     CHECK(last >= from && (last - from) * kTick < kArrowReachDefault / kSlideDomino.speed && out.count(farthest) == 1);
+    CHECK(beside > 0);
     for (const PlacedArrow& a : run.arrows) CHECK(!a.sliding && project(line, a.pos).off < 1e-3);
 }
 
@@ -1484,6 +1562,121 @@ static void checkCalm(float spacing, double nose) {
         CHECK(firstMove * kTick <= settled * kTick + kSlideCalm.wait + 1.5 * kTick);
         for (const PlacedArrow& a : run.arrows) CHECK(!a.sliding && project(line, a.pos).off < 1e-3);
     }
+}
+
+// The domino with the car driving at 30 m/s, the route moving a lane (3.5 m) as it drives, once to the right and once
+// to the left: every arrow laid while the line's last arrow waits lies in the old lane, in line with that arrow
+// (checkLaid), r.besideLeft being 3.5 with the route moved right and -3.5 with it moved left, and there is at least
+// one. Each of them moves first no earlier than the arrow before it in route order, and no later than the front takes
+// to run a spacing at kSlideDomino.speed, and a step, after it. Once the last arrow has started, new ones are laid on
+// the line, r.beside 0 (there are such). In the end every arrow lies on the new route, none was given up, and no domino
+// runs.
+static void checkBesideDomino(float spacing, double nose) {
+    using namespace probe;
+    const int within = int(std::ceil(spacing / (kSlideDomino.speed * kTick))) + 1;
+    for (float side : {3.5f, -3.5f}) {
+        double y = 50;
+        ArrowRun run;
+        SimProps props;
+        fillStraight(run, straightRoute(0.f), y, spacing, nose, props);
+        const std::vector<V3> b = straightRoute(side);
+        RouteLine line{};
+        BesideLog log;
+        int onLine = 0;  // arrows laid on the line after the first one laid beside it
+        for (int k = 0; k < 300; ++k) {
+            y += 0.5;
+            readBehind(b, y, line);
+            const ArrowTick r = step(run, line, carNorth(y), spacing, nose, props);
+            checkSlideEnds(run, props, r);
+            checkHandles(run, props);
+            const int beside = checkLaid(run, r, props, line, spacing);
+            if (beside > 0) CHECK(near(r.besideLeft, side, 1e-3) && laidInOldLane(run, r));
+            if (!log.pairs.empty()) onLine += r.placed - beside;
+            log.step(run, props, beside);
+        }
+        CHECK(!log.pairs.empty() && onLine > 0);
+        for (const auto& q : log.pairs) {
+            const int before = log.seen[q.first].moved, moved = log.seen[q.second].moved;
+            CHECK(before >= 0 && moved >= before && moved <= before + within);
+        }
+        for (const PlacedArrow& a : run.arrows) CHECK(!a.sliding && project(line, a.pos).off < 1e-3);
+        CHECK(std::isinf(run.domino));
+    }
+}
+
+// Calm, the car driving at 30 m/s, the route moving a lane (3.5 m) to the right as it drives: nothing moves for
+// kSlideCalm.wait (within a step and a half), and the arrows laid meanwhile, and those laid later while the line's last
+// arrow still waits, lie in the old lane, in line with it (checkLaid). Then the slower domino: every arrow laid beside
+// moves first no earlier than the arrow before it in route order, and no later than kSlideCalm's front takes to run a
+// spacing, and two steps, after it, so that none waits the rule's wait anew: arrows laid within kSlideCalm.wait before
+// the front reaches the last one laid beside are among them. In the end every arrow lies on the new route, none given
+// up.
+static void checkBesideCalm(float spacing, double nose) {
+    using namespace probe;
+    const int within = int(std::ceil(spacing / (kSlideCalm.speed * kTick))) + 2;
+    const int wait = int(std::lround(kSlideCalm.wait / kTick));
+    double y = 50;
+    ArrowRun run;
+    SimProps props;
+    fillStraight(run, straightRoute(0.f, 1000), y, spacing, nose, props);
+    const std::vector<V3> b = straightRoute(3.5f, 1000);
+    RouteLine line{};
+    BesideLog log;
+    const int from = props.now + 1;  // the step that sees the move
+    int firstMove = -1;
+    for (int k = 0; k < 900; ++k) {
+        y += 0.5;
+        readBehind(b, y, line);
+        const ArrowTick r = step(run, line, carNorth(y), spacing, nose, props, kArrowReachDefault, kSlideCalm);
+        checkSlideEnds(run, props, r);
+        checkHandles(run, props);
+        if (!props.moved.empty() && firstMove < 0) firstMove = props.now;
+        const int beside = checkLaid(run, r, props, line, spacing);
+        if (beside > 0) CHECK(near(r.besideLeft, 3.5, 1e-3) && laidInOldLane(run, r));
+        log.step(run, props, beside);
+    }
+    CHECK(firstMove >= 0 && near((firstMove - from) * kTick, kSlideCalm.wait, 1.5 * kTick));
+    CHECK(!log.pairs.empty());
+    if (log.pairs.empty()) return;
+    const int end = log.seen[log.pairs.back().second].moved;  // the front reaches the last arrow laid beside
+    int late = 0;  // arrows laid beside within kSlideCalm.wait before that
+    for (const auto& q : log.pairs) {
+        const BesideLog::Seen &before = log.seen[q.first], &a = log.seen[q.second];
+        CHECK(before.moved >= 0 && a.moved >= before.moved && a.moved <= before.moved + within);
+        late += a.laid > end - wait;
+    }
+    CHECK(end > 0 && late > 0);
+    for (const PlacedArrow& a : run.arrows) CHECK(!a.sliding && project(line, a.pos).off < 1e-3);
+}
+
+// Calm, the car driving at 30 m/s, the route moving a lane (3.5 m) to the right and back every 1.5 s for 12 s, and
+// staying back: no arrow ever moves, and every arrow laid lies in the first lane: on the line while the route is back,
+// beside it while it is away, in line with the line's last arrow (checkLaid); both kinds are laid. In the end every
+// arrow lies on the route, and none slides.
+static void checkBesideBack(float spacing, double nose) {
+    using namespace probe;
+    double y = 50;
+    ArrowRun run;
+    SimProps props;
+    const std::vector<V3> first = straightRoute(0.f, 1000), away = straightRoute(3.5f, 1000);
+    fillStraight(run, first, y, spacing, nose, props);
+    RouteLine line{};
+    int beside = 0, onLine = 0;
+    for (int k = 0; k < 900; ++k) {
+        y += 0.5;
+        const bool isAway = k < 720 && (k / 90) % 2 == 0;
+        readBehind(isAway ? away : first, y, line);
+        const ArrowTick r = step(run, line, carNorth(y), spacing, nose, props, kArrowReachDefault, kSlideCalm);
+        checkSlideEnds(run, props, r);
+        checkHandles(run, props);
+        CHECK(props.moved.empty() && props.aims.empty() && r.sliding == 0);
+        const int n = checkLaid(run, r, props, line, spacing);
+        CHECK(n == (isAway ? r.placed : 0) && laidInOldLane(run, r));
+        beside += n;
+        onLine += r.placed - n;
+    }
+    CHECK(beside > 0 && onLine > 0);
+    for (const PlacedArrow& a : run.arrows) CHECK(!a.sliding && project(line, a.pos).off < 1e-3);
 }
 
 // Tidy, the car standing at the line's first point: the route moves 0.5 m to the right: under kSlideFrom, so nothing
@@ -1906,11 +2099,11 @@ static void checkSmooth() {
     CHECK(work.size() <= smoothPoints(40.0) + 2 * size_t(kSmoothHalf));
 }
 
-// keepBehind, along the straight route, a point every 10 m: what the game trimmed is kept back to the last point 8 m or
-// more behind the car; nothing when the route was laid again or turned round, or when there was no line before; with
-// this tick's route empty or a single point, only that; at most kArrowReadMax points. lineAhead with the car 30 m past
-// the route's end makes its last kLineBehind, and with the car 30 m before its start, reach and kArrowReadBeyond from
-// its first point.
+// keepBehind, along the straight route, a point every 10 m: what the game trimmed is kept back to the last point
+// kStepBehind (56 m) or more behind the car; nothing when the route was laid again or turned round, or when there was
+// no line before; with this tick's route empty or a single point, only that; at most kArrowReadMax points. lineAhead
+// with the car 30 m past the route's end makes its last kLineBehind, and with the car 30 m before its start, reach and
+// kArrowReadBeyond from its first point.
 static void checkKeepBehind() {
     using namespace probe;
     const std::vector<V3> pts = straightRoute(0.f);
@@ -1922,14 +2115,17 @@ static void checkKeepBehind() {
     };
     RouteLine out{};
     const RouteLine was = from(0, 21);
-    keepBehind(was, from(2, 21), {kO.x, kO.y + 12.f, kO.z}, out);  // 4 m along: back to the line's first point
+    CHECK(kStepBehind == 56.0);
+    keepBehind(was, from(2, 21), {kO.x, kO.y + 12.f, kO.z}, out);  // back to 44 m before the line: from its first point
     CHECK(equal(out, was));
     const RouteLine again = out;
     keepBehind(again, from(3, 21), {kO.x, kO.y + 14.f, kO.z}, out);
     CHECK(equal(out, was));
-    keepBehind(was, from(3, 21), {kO.x + 3.f, kO.y + 19.f, kO.z}, out);  // 11 m along: from the point at 10 m
+    keepBehind(was, from(3, 21), {kO.x + 3.f, kO.y + 67.f, kO.z}, out);  // 11 m along: from the point at 10 m
     CHECK(equal(out, from(1, 21)));
-    keepBehind(was, from(2, 21), {kO.x, kO.y + 35.f, kO.z}, out);  // the game's first point is 15 m behind the car
+    keepBehind(was, from(3, 21), {kO.x + 3.f, kO.y + 65.f, kO.z}, out);  // 9 m along: from the point at 0 m
+    CHECK(equal(out, was));
+    keepBehind(was, from(2, 21), {kO.x, kO.y + 83.f, kO.z}, out);  // the game's first point is 63 m behind the car
     CHECK(equal(out, from(2, 21)));
     RouteLine now = from(2, 41);
     now.whole = true;
@@ -1954,12 +2150,12 @@ static void checkKeepBehind() {
     keepBehind(all, lineThrough(std::vector<V3>(dense.begin() + 300, dense.end()), false), kO, out);
     CHECK(out.pts.size() == size_t(kArrowReadMax) + 100 && same(out.pts[0], dense[300 - kArrowReadMax]));
     {
-        RouteLine kept{}, ahead{};
+        RouteLine kept{}, eased{}, ahead{};
         std::vector<V3> work;
         const RouteLine now = lineThrough(pts, false);
-        lineAhead(RouteLine{}, now, {kO.x, kO.y + 430.f, kO.z}, 200.f, kept, ahead, work);
+        lineAhead(RouteLine{}, now, {kO.x, kO.y + 430.f, kO.z}, 200.f, kept, eased, ahead, work);
         CHECK(near(lineLength(ahead), kLineBehind, 1e-2));
-        lineAhead(RouteLine{}, now, {kO.x, kO.y - 30.f, kO.z}, 200.f, kept, ahead, work);
+        lineAhead(RouteLine{}, now, {kO.x, kO.y - 30.f, kO.z}, 200.f, kept, eased, ahead, work);
         CHECK(near(lineLength(ahead), 200.0 + kArrowReadBeyond, 1e-2));
     }
 }
@@ -2008,7 +2204,7 @@ static void checkSmoothDrive(float spacing, double nose) {
     using namespace probe;
     const std::vector<V3> pts = turnsRoute();
     const RouteLine full = lineThrough(pts);
-    RouteLine steady{}, raw{}, kept{}, was{}, ahead{};
+    RouteLine steady{}, raw{}, kept{}, was{}, eased{}, ahead{};
     std::vector<V3> work;
     smoothLine(full, steady, work);
     double bound = 0;
@@ -2033,7 +2229,7 @@ static void checkSmoothDrive(float spacing, double nose) {
         while (first + 2 < pts.size() && (ahead2 ? full.at[first] < me + 2.0 : full.at[first + 1] <= me - 1.0)) ++first;
         readLine(pts, first, raw, reach);
         std::swap(kept, was);
-        lineAhead(was, raw, car, reach, kept, ahead, work);
+        lineAhead(was, raw, car, reach, kept, eased, ahead, work);
         CHECK(ahead.pts.size() <= kAheadPoints && work.size() <= kAheadPoints + 2 * kSmoothHalf);
         const ArrowTick r = step(run, ahead, car, spacing, nose, props, reach);
         CHECK(r.gaveUp == 0 && r.sliding == 0 && r.distant == 0 && props.moved.empty() && run.leaving.empty() && run.farSince < 0);
@@ -2393,7 +2589,7 @@ static void checkNudgeLine() {
 // the route jumps or the nudge ends.
 struct NudgeRig {
     float reach = probe::kArrowReachDefault;
-    probe::RouteLine raw{}, was{}, kept{}, ahead{}, bent{};
+    probe::RouteLine raw{}, was{}, kept{}, eased{}, ahead{}, bent{};
     std::vector<probe::V3> work;
     probe::NudgeWatch watch;
     probe::ArrowRun run;
@@ -2405,7 +2601,7 @@ struct NudgeRig {
         using namespace probe;
         readLine(route, size_t(std::max(std::floor((y + 100.0 - 5.0) / 10.0), 0.0)), raw, reach);
         std::swap(kept, was);
-        lineAhead(was, raw, car, reach, kept, ahead, work);
+        lineAhead(was, raw, car, reach, kept, eased, ahead, work);
         props.nextStep();
         const double now = props.now * kTick;
         const bool nudgedBefore = nudge.off != 0;
@@ -2552,7 +2748,8 @@ static void checkNudgeEnds(float spacing, double nose) {
 // ---- hints ----
 // The route of the hint tests: north from kO for 1000 m, a point every 14 m and at its end; round to the left on a half
 // circle, a point every 2 m or less; then south, `side` metres to the left of the way out, a point every `step` metres,
-// to 500 m south of kO, rising 1 cm a metre. A car on the way out has the way back `side` metres off.
+// to 500 m south of kO, rising 1 mm a metre (1.5 m in all: within kLevelSame of a car on the way out wherever it is).
+// A car on the way out has the way back `side` metres off.
 static std::vector<probe::V3> uRoute(float side, float step = 14.f) {
     std::vector<probe::V3> v;
     for (float y = 0.f; y < 1000.f; y += 14.f) v.push_back({kO.x, kO.y + y, kO.z});
@@ -2560,8 +2757,9 @@ static std::vector<probe::V3> uRoute(float side, float step = 14.f) {
     const int n = int(std::ceil(kPi * r / 2.0));
     for (int i = 0; i <= n; ++i)
         v.push_back({float(kO.x - r + r * std::cos(kPi * i / n)), float(kO.y + 1000.0 + r * std::sin(kPi * i / n)), kO.z});
-    for (float y = 1000.f - step; y > -500.f; y -= step) v.push_back({kO.x - side, kO.y + y, kO.z + 0.01f * (1000.f - y)});
-    v.push_back({kO.x - side, kO.y - 500.f, kO.z + 15.f});
+    for (float y = 1000.f - step; y > -500.f; y -= step)
+        v.push_back({kO.x - side, kO.y + y, kO.z + 0.001f * (1000.f - y)});
+    v.push_back({kO.x - side, kO.y - 500.f, kO.z + 1.5f});
     return v;
 }
 
@@ -3505,7 +3703,7 @@ static void checkSoloRows() {
     const NumberRow numbers[] = {
         {kRowSize, probe::kChevronSizeLeast, probe::kChevronSizeMost, kSizeStep, 9, d.size},
         {kRowTilt, 0, probe::kChevronTiltMost, kTiltStep, 17, double(d.tilt)},
-        {kRowDistance, probe::kArrowReachLeast, probe::kArrowReachMost, kReachStep, 46, double(d.reach)},
+        {kRowDistance, probe::kArrowReachLeast, probe::kArrowReachMost, kReachStep, 56, double(d.reach)},
         {kRowSpacing, probe::kArrowSpacingLeast, probe::kArrowSpacingMost, kSpacingStep, 8, double(d.spacing)},
     };
     for (const NumberRow& n : numbers) {
@@ -3548,13 +3746,13 @@ static void checkSoloRows() {
     CHECK(valueOf(kRowSpacing, kRows[kRowSpacing].def) == "5" && shownOf(kRowSpacing, kRows[kRowSpacing].def) == "5 m");
     CHECK(valueOf(kRowArrows, 1) == "On" && valueOf(kRowArrows, 0) == "Off");
     CHECK(valueOf(kRowSize, 8) == "5.0" && valueOf(kRowSize, 1) == "1.5" && shownOf(kRowTilt, 16) == "80\xC2\xB0");
-    CHECK(shownOf(kRowDistance, 45) == "500 m" && shownOf(kRowSpacing, 7) == "10 m");
+    CHECK(shownOf(kRowDistance, 55) == "600 m" && shownOf(kRowSpacing, 7) == "10 m");
     CHECK(valueOf(kRowSize, 99) == "5.0" && valueOf(kRowSize, -3) == "1.0" && valueOf(kRowColour, 10) == "Race pink");
     CHECK(valueOf(-1, 0).empty() && valueOf(kRowCount, 0).empty() && shownOf(kRowCount, 0).empty());
     {
         char small[4];
-        solo::shownText(kRowDistance, 45, small, sizeof small);
-        CHECK(!std::strcmp(small, "500"));
+        solo::shownText(kRowDistance, 55, small, sizeof small);
+        CHECK(!std::strcmp(small, "600"));
     }
 
     // The notes: each the ini's comment over its row's line.
@@ -3630,7 +3828,8 @@ static void checkSoloValues() {
                               "-", "--5", "0x10", " 200", "200 "})
             CHECK(refused(r, w));
     }
-    CHECK(reads(kRowDistance, "9999", 45, false) && reads(kRowDistance, "-5", 0, false) && reads(kRowDistance, "204", 15, false));
+    CHECK(reads(kRowDistance, "9999", 55, false) && reads(kRowDistance, "-5", 0, false) &&
+          reads(kRowDistance, "204", 15, false));
     CHECK(reads(kRowDistance, "205", 16, false) && reads(kRowDistance, "200", 15, true) && reads(kRowDistance, "000000000200", 15, true));
     CHECK(reads(kRowSize, "2.25", 3, false) && reads(kRowSize, "2.2", 2, false) && reads(kRowSize, "+3", 4, true));
     CHECK(reads(kRowSpacing, "+3", 0, true) && reads(kRowTilt, "-0", 0, true) && reads(kRowTilt, "999999999999", 16, false));
@@ -3831,7 +4030,7 @@ static const char kIniDefaults[] =
     "; The wave the arrows pulse in: Off, Matches Your Speed or Constant.\r\n"
     "Pulse = Matches Your Speed\r\n"
     "\r\n"
-    "; How far ahead the arrows reach, in metres: 50 to 500 in steps of 10.\r\n"
+    "; How far ahead the arrows reach, in metres: 50 to 600 in steps of 10.\r\n"
     "Distance = 200\r\n"
     "; The gap between two arrows, in metres: 3 to 10.\r\n"
     "Spacing = 5\r\n"
@@ -3906,7 +4105,7 @@ static const char kIni090[] =
     "; The wave the arrows pulse in: Off, Matches Your Speed or Constant.\r\n"
     "Pulse = Matches Your Speed\r\n"
     "\r\n"
-    "; How far ahead the arrows reach, in metres: 50 to 500 in steps of 10.\r\n"
+    "; How far ahead the arrows reach, in metres: 50 to 600 in steps of 10.\r\n"
     "Distance = 200\r\n"
     "; The gap between two arrows, in metres: 3 to 10.\r\n"
     "Spacing = 5\r\n"
@@ -4080,7 +4279,7 @@ static void checkSoloIni() {
         {"Show Arrows Off", "line 7: no '=' in \"Show Arrows Off\"", kRowArrows, 1},
         {"Colur = Yellow", "line 7: \"Colur\" is not a setting", kRowColour, 0},
         {"Colour = Teal", "line 7: Colour = \"Teal\" makes no sense: Route is used", kRowColour, 0},
-        {"Distance = 9999", "line 7: Distance = \"9999\" is not one of its values: 500 is used", kRowDistance, 45},
+        {"Distance = 9999", "line 7: Distance = \"9999\" is not one of its values: 600 is used", kRowDistance, 55},
         {"Distance = 204", "line 7: Distance = \"204\" is not one of its values: 200 is used", kRowDistance, 15},
         {"Size = 3.0 ; bigger", "line 7: Size = \"3.0 ; bigger\" makes no sense: 2.0 is used", kRowSize, 2},
         {"Show Arrows = 200abc", "line 7: Show Arrows = \"200abc\" makes no sense: On is used", kRowArrows, 1},
@@ -4105,7 +4304,7 @@ static void checkSoloIni() {
     }
     {
         const Ini ini = parsed("[Races]\nDistance = 9999\nTilt = abc\nMenu Key = Home\nColour = Yellow\n");
-        CHECK(ini.pos[kRouteRace][kRowDistance] == 45 && ini.pos[kRouteRace][kRowTilt] == 0 &&
+        CHECK(ini.pos[kRouteRace][kRowDistance] == 55 && ini.pos[kRouteRace][kRowTilt] == 0 &&
               ini.pos[kRouteRace][kRowColour] == 2 && ini.menuKey == 0x24);
         CHECK(ini.notes.size() == 2 && ini.found == 2);
         const Ini longLine = parsed("[Waypoint]\n" + std::string(300, 'x') + "\n" + std::string(300, 'y') +
@@ -4972,16 +5171,1354 @@ static void checkSoloTimers() {
     CHECK(wrapText("   ", 52, 2, out) == 0 && wrapText("text", 0, 2, out) == 0);
 }
 
+// ---- the borrowed ground --------------------------------------------------------------------------------------------
+static bool sameGround(const probe::Ground& a, const probe::Ground& b, double tol) {
+    return near(a.z, b.z, tol) && near(a.along, b.along, tol) && near(a.across, b.across, tol);
+}
+
+// A flat unit direction at that angle from +x, counter-clockwise, in degrees.
+static probe::V3 heading(double deg) {
+    return {float(std::cos(deg * kPi / 180)), float(std::sin(deg * kPi / 180)), 0.f};
+}
+
+// groundTurned: over random road normals (up to 40 degrees from straight up, every way), heights and pairs of
+// directions, a road's slopes for an arrow pointing one way turned to another are groundFrom's for that way, and turned
+// there and back they are what they were; z stays as it is. And plainly: a road rising 0.1 a metre north rises 0.1
+// ahead of an arrow pointing north, falls 0.1 ahead of one pointing south, falls 0.1 to the right (south) of one
+// pointing east and rises 0.1 to the right of one pointing west.
+static void checkGroundTurned() {
+    using namespace probe;
+    Random r{0x2545F4914F6CDD1Dull};
+    auto angle = [&](double most) { return most * (r.next() / 4294967296.0); };
+    for (int k = 0; k < 4000; ++k) {
+        const double tilt = angle(40.0) * kPi / 180, way = angle(2 * kPi);
+        const V3 n{float(std::sin(tilt) * std::cos(way)), float(std::sin(tilt) * std::sin(way)), float(std::cos(tilt))};
+        const V3 from = heading(angle(360.0)), to = heading(angle(360.0));
+        const float z = float(angle(200.0) - 100.0);
+        const Ground g = groundFrom(z, n, from), turned = groundTurned(g, from, to);
+        CHECK(roadNormal(n) && turned.z == z && sameGround(turned, groundFrom(z, n, to), 1e-5));
+        CHECK(sameGround(groundTurned(turned, to, from), g, 1e-5));
+    }
+    const Ground north{5.f, 0.1f, 0.f};
+    CHECK(sameGround(groundTurned(north, heading(90), heading(90)), north, 1e-7));
+    CHECK(sameGround(groundTurned(north, heading(90), heading(0)), Ground{5.f, 0.f, -0.1f}, 1e-7));
+    CHECK(sameGround(groundTurned(north, heading(90), heading(180)), Ground{5.f, 0.f, 0.1f}, 1e-7));
+    CHECK(sameGround(groundTurned(north, heading(90), heading(270)), Ground{5.f, -0.1f, 0.f}, 1e-7));
+}
+
+// groundBorrowed, for an arrow pointing north: with none found (none in the list, or every one not found), level and
+// kNoGroundLift over the route. One found: its ground turned to north and kBorrowLift higher. Two found, pointing north
+// too, 2 m and 6 m off: the nearer weighs three quarters in height and in both slopes; pointing other ways, each one's
+// turned before they are mixed; both at the arrow's place: one of them alone; equally far: half each. Of many found,
+// the two nearest; one not found is skipped though it lies nearest, the arrow's own entry among them. Then lists of 1
+// to 12 random entries, some not found: the ground of the two found nearest p by flat distance, mixed so, worked out
+// apart (an entry diagonally off p too, so that the distance is the straight one, not the sum of the two ways), and the
+// same in every order (reversed, and turned round by one). The lift is a small one: over 0, well under kNoGroundLift.
+static void checkGroundBorrowed() {
+    using namespace probe;
+    const V3 p{100.f, 200.f, 10.f}, north = heading(90), east = heading(0);
+    const Ground lift{kNoGroundLift, 0.f, 0.f};
+    auto at = [&](double dx, double dy) { return V3{float(p.x + dx), float(p.y + dy), p.z}; };
+    auto lifted = [](Ground g) { return Ground{g.z + kBorrowLift, g.along, g.across}; };
+    auto mix = [](Ground u, Ground v, float w) {  // u weighing w, v the rest
+        return Ground{w * u.z + (1 - w) * v.z, w * u.along + (1 - w) * v.along, w * u.across + (1 - w) * v.across};
+    };
+    CHECK(kBorrowLift > 0 && kBorrowLift < 0.25 * kNoGroundLift);
+    CHECK(sameGround(groundBorrowed(p, north, nullptr, 0), lift, 0));
+    const Ground a{0.10f, 0.05f, -0.02f}, b{-0.06f, -0.03f, 0.04f};
+    {
+        const GroundAt none[] = {{at(3, 0), north, a, false}, {at(0, 5), north, b, false}};
+        CHECK(sameGround(groundBorrowed(p, north, none, 2), lift, 0));
+    }
+    {
+        const GroundAt one[] = {{at(4, 0), east, a, true}};
+        CHECK(sameGround(groundBorrowed(p, north, one, 1), lifted(groundTurned(a, east, north)), 1e-7));
+        CHECK(!sameGround(groundTurned(a, east, north), a, 1e-3));  // so the turn is seen
+    }
+    {
+        const GroundAt two[] = {{at(0, 6), north, b, true}, {at(-2, 0), north, a, true}};
+        CHECK(sameGround(groundBorrowed(p, north, two, 2), lifted(mix(a, b, 0.75f)), 1e-6));
+        const GroundAt turned[] = {{at(0, 6), heading(30), b, true}, {at(-2, 0), heading(-60), a, true}};
+        const Ground mixed = mix(groundTurned(a, heading(-60), north), groundTurned(b, heading(30), north), 0.75f);
+        CHECK(sameGround(groundBorrowed(p, north, turned, 2), lifted(mixed), 1e-6));
+        const GroundAt both[] = {{p, north, a, true}, {p, north, b, true}};
+        const Ground one = groundBorrowed(p, north, both, 2);
+        CHECK(sameGround(one, lifted(a), 1e-7) || sameGround(one, lifted(b), 1e-7));
+        const GroundAt equal[] = {{at(3, 0), north, a, true}, {at(0, -3), north, b, true}};
+        const Ground half{0.5f * (a.z + b.z), 0.5f * (a.along + b.along), 0.5f * (a.across + b.across)};
+        CHECK(sameGround(groundBorrowed(p, north, equal, 2), lifted(half), 1e-6));
+    }
+    {
+        const Ground c{0.30f, 0.2f, 0.1f}, e{-0.4f, -0.2f, 0.3f};
+        const GroundAt many[] = {{at(0, 0.5), north, e, false}, {at(0, 9), north, c, true},
+                                 {at(0, -3), north, b, true},   {p, north, e, false},
+                                 {at(1, 0), north, a, true},    {at(-12, 0), north, c, true}};
+        CHECK(sameGround(groundBorrowed(p, north, many, 6), lifted(mix(a, b, 0.75f)), 1e-6));
+        // 4.24 m off diagonally, 5 m and 5.5 m along an axis: the two nearest are the diagonal one and the 5 m one (by
+        // the sum of the two ways, the 5 m one and the 5.5 m one).
+        const GroundAt diagonal[] = {
+            {at(0, -5.5), north, c, true}, {at(3, 3), north, a, true}, {at(5, 0), north, b, true}};
+        const double off = std::hypot(3.0, 3.0);
+        CHECK(sameGround(groundBorrowed(p, north, diagonal, 3), lifted(mix(a, b, float(5 / (off + 5)))), 1e-6));
+    }
+    Random r{0x9E3779B97F4A7C15ull};
+    auto any = [&](double most) { return most * (r.next() / 4294967296.0 - 0.5); };
+    for (int k = 0; k < 2000; ++k) {
+        const size_t n = 1 + size_t(r.below(12));
+        GroundAt list[12], other[12];
+        for (size_t i = 0; i < n; ++i) {
+            const Ground g{float(any(1)), float(any(0.4)), float(any(0.2))};
+            list[i] = {at(any(60), any(60)), heading(any(720)), g, r.below(3) > 0};
+        }
+        const V3 dir = heading(any(720));
+        const Ground want = groundBorrowed(p, dir, list, n);
+        CHECK(std::isfinite(want.z) && std::isfinite(want.along) && std::isfinite(want.across));
+        std::vector<std::pair<double, size_t>> found;  // the entries found, by their flat distance from p
+        for (size_t i = 0; i < n; ++i) {
+            const double dx = double(list[i].pos.x) - p.x, dy = double(list[i].pos.y) - p.y;
+            if (list[i].found) found.push_back({std::hypot(dx, dy), i});
+        }
+        std::sort(found.begin(), found.end());
+        auto turned = [&](size_t j) {
+            const GroundAt& e = list[found[j].second];
+            return groundTurned(e.lies, e.dir, dir);
+        };
+        const double d1 = found.size() > 1 ? found[0].first : 0, d2 = found.size() > 1 ? found[1].first : 0;
+        CHECK(sameGround(want,
+                         found.empty()       ? lift
+                         : found.size() == 1 ? lifted(turned(0))
+                                             : lifted(mix(turned(0), turned(1), float(d2 / (d1 + d2)))),
+                         1e-5));
+        for (size_t i = 0; i < n; ++i) other[i] = list[n - 1 - i];
+        CHECK(sameGround(groundBorrowed(p, dir, other, n), want, 1e-6));
+        for (size_t i = 0; i < n; ++i) other[i] = list[(i + 1) % n];
+        CHECK(sameGround(groundBorrowed(p, dir, other, n), want, 1e-6));
+    }
+}
+
+// groundDiffers: from a ground, each of its three parts alone moved either way by just under kBorrowAgain does not
+// differ, and by just over it does; a ground does not differ from itself, not even by 0.
+static void checkGroundDiffers() {
+    using namespace probe;
+    const Ground b{1.f, 0.05f, -0.02f};
+    for (int part = 0; part < 3; ++part)
+        for (double sign : {-1.0, 1.0}) {
+            Ground under = b, over = b;
+            float* u = part == 0 ? &under.z : part == 1 ? &under.along : &under.across;
+            float* o = part == 0 ? &over.z : part == 1 ? &over.along : &over.across;
+            *u = float(*u + sign * 0.9 * kBorrowAgain);
+            *o = float(*o + sign * 1.1 * kBorrowAgain);
+            CHECK(!groundDiffers(under, b, kBorrowAgain) && !groundDiffers(b, under, kBorrowAgain));
+            CHECK(groundDiffers(over, b, kBorrowAgain) && groundDiffers(b, over, kBorrowAgain));
+        }
+    CHECK(!groundDiffers(b, b, 0.f));
+}
+
+// ---- the arrows laid beside the line --------------------------------------------------------------------------------
+// besideLine and waitsBeside, plainly. 3 m to the left of a point heading north lies 3 m west of it, 3 m to the right
+// (-3) 3 m east, at its height and pointing as it does. Over random points, directions and sides up to kSlideMost
+// either way: sideOf of a straight line through the point along its direction gives the side back (within 1e-3), at
+// the point's place along the line. On an arc of 60 m radius made of 1 m pieces, turning left and turning right: the
+// point beside the line's point `at` metres along it lies |left| from the line (within 2 % of that), on the side of
+// left's sign, and within 0.3 m of `at` along it. waitsBeside of arrows made by hand beside a straight line: 3 m to the
+// left, not sliding, off since 0: 3, its place along the line being project's; the same sliding, or off since -1: 0;
+// 0.5 m to the left: 0; 3 m to the right: -3; and either way just beyond kSlideFrom that, just within it 0. Its place
+// along the line comes out whether it waits or not.
+static void checkBesideLine() {
+    using namespace probe;
+    const LinePoint p{{10.f, 20.f, 5.f}, {0.f, 1.f, 0.f}};
+    const LinePoint west = besideLine(p, 3.0), east = besideLine(p, -3.0);
+    CHECK(west.pos.x == 7.f && west.pos.y == 20.f && west.pos.z == 5.f && same(west.dir, p.dir));
+    CHECK(east.pos.x == 13.f && east.pos.y == 20.f && east.pos.z == 5.f && same(east.dir, p.dir));
+    Random r{0xD1B54A32D192ED03ull};
+    auto any = [&](double most) { return most * (2.0 * (r.next() / 4294967296.0) - 1.0); };  // within most either way
+    for (int k = 0; k < 4000; ++k) {
+        const double a = any(kPi), left = any(kSlideMost);
+        const LinePoint q{{float(kO.x + any(2000)), float(kO.y + any(2000)), float(kO.z + any(50))},
+                          {float(std::cos(a)), float(std::sin(a)), 0.f}};
+        const V3 back{float(q.pos.x - 50 * q.dir.x), float(q.pos.y - 50 * q.dir.y), q.pos.z};
+        const V3 ahead{float(q.pos.x + 50 * q.dir.x), float(q.pos.y + 50 * q.dir.y), q.pos.z};
+        const RouteLine line = lineThrough({back, ahead});
+        double along = 0, at = 0;
+        sideOf(line, q.pos, &at, nullptr);
+        CHECK(near(sideOf(line, besideLine(q, left).pos, &along, nullptr), left, 1e-3) && near(along, at, 1e-3));
+    }
+    for (bool right : {false, true}) {
+        std::vector<V3> arc = leftBend(60.0, 1.0 / 60.0, kPi);
+        if (right)
+            for (V3& v : arc) v.x = 2 * kO.x - v.x;
+        const RouteLine line = lineThrough(arc);
+        for (double at = 2.0; at < lineLength(line) - 2.0; at += 0.37)
+            for (double left : {-double(kSlideMost), -3.5, -1.2, 1.2, 3.5, double(kSlideMost)}) {
+                const V3 b = besideLine(pointAlong(line, at), left).pos;
+                double along = 0;
+                const double side = sideOf(line, b, &along, nullptr);
+                CHECK(near(project(line, b).off, std::fabs(left), 0.02 * std::fabs(left)) && side * left > 0);
+                CHECK(near(along, at, 0.3));
+            }
+    }
+    const RouteLine straight = lineThrough(straightRoute(0.f));
+    auto waits = [&](double left, bool sliding, double offSince) {
+        PlacedArrow a{};
+        a.pos = {float(kO.x - left), float(kO.y + 100.0), kO.z};
+        a.dir = {0.f, 1.f, 0.f};
+        a.sliding = sliding;
+        a.offSince = offSince;
+        double along = -1;
+        const double w = waitsBeside(a, straight, &along);
+        CHECK(along == project(straight, a.pos).along && near(along, 100.0, 1e-3));
+        return w;
+    };
+    CHECK(near(waits(3, false, 0), 3.0, 1e-3) && near(waits(-3, false, 0), -3.0, 1e-3));
+    CHECK(waits(3, true, 0) == 0 && waits(3, false, -1) == 0 && waits(0.5, false, 0) == 0);
+    for (double sign : {1.0, -1.0}) {
+        CHECK(near(waits(sign * (kSlideFrom + 0.01), false, 0), sign * (kSlideFrom + 0.01), 1e-3));
+        CHECK(waits(sign * (kSlideFrom - 0.01), false, 0) == 0);
+    }
+}
+
+// ---- the route's levels ---------------------------------------------------------------------------------------------
+// project by x and y alone: the nearest point of all, the earlier segment on a tie. What project gives on a line whose
+// heights are all the same, to the bit.
+static probe::LineSpot flatProject(const probe::RouteLine& l, probe::V3 p) {
+    probe::LineSpot best{};
+    const size_t n = l.pts.size();
+    for (size_t i = 0; i + 1 < n; ++i) {
+        const probe::V3 a = l.pts[i], b = l.pts[i + 1];
+        const double len = l.at[i + 1] - l.at[i];
+        const double ux = (double(b.x) - a.x) / len, uy = (double(b.y) - a.y) / len;
+        const double px = double(p.x) - a.x, py = double(p.y) - a.y;
+        const double s = px * ux + py * uy, t = std::min(std::max(s, 0.0), len);
+        const double ex = px - ux * t, ey = py - uy * t, off = std::sqrt(ex * ex + ey * ey);
+        if (i > 0 && off >= best.off) continue;
+        const bool first = i == 0 && s <= 0, last = i + 2 == n && s >= len;
+        best = {l.at[i] + (first || last ? s : t), off, first, last};
+    }
+    return best;
+}
+
+static bool sameSpot(const probe::LineSpot& a, const probe::LineSpot& b) {
+    return a.along == b.along && a.off == b.off && a.first == b.first && a.last == b.last;
+}
+
+// project on a route over itself: a square loop of 40 m sides, clockwise from kO (north, east, south, west), a point
+// every 10 m, then the same loop 4 m higher, 0.3 m inside the lower one, so that it lies 0.3 m to the right of it on
+// every side. A place 0.2 m to the right of the lower loop, away from the corners, is 0.1 m from the upper one.
+// From the lower loop's height (0.5 m over it) its spot is the lower loop's, level, stacked; from the
+// upper's, the upper's, level, not stacked; from 10 m over both, the nearest of all (the upper's), neither level nor
+// stacked; from a height that is not a number, the same. sideOf from the lower's height: 0.2 m to the right. And over
+// random lines whose heights are all the same, or not numbers, from random places at random heights: project is what
+// x and y alone give, to the bit, level when the place lies within kLevelSame of that height, never stacked.
+static void checkLevels() {
+    using namespace probe;
+    std::vector<V3> pts;
+    const double cx[5] = {0, 0, 40, 40, 0}, cy[5] = {0, 40, 40, 0, 0};  // the corners, round and back to the first
+    for (int lap = 0; lap < 2; ++lap) {
+        const double in = 0.3 * lap;
+        auto corner = [&](int c) {
+            return V3{float(kO.x + cx[c] + (cx[c] ? -in : in)), float(kO.y + cy[c] + (cy[c] ? -in : in)),
+                      kO.z + 4.f * lap};
+        };
+        pts.push_back(corner(0));
+        for (int c = 1; c <= 4; ++c)
+            for (int k = 1; k <= 4; ++k) pts.push_back(between(corner(c - 1), corner(c), k / 4.0));
+    }
+    const RouteLine l = lineThrough(pts, false);
+    CHECK(l.pts.size() == 34 && near(l.at[16], 160.0, 1e-3));
+    const double upper = l.at[17], side = 40.0 - 0.6;  // where the upper loop begins along the route; its sides
+    for (int c = 0; c < 4; ++c)
+        for (double t = 5.0; t <= 35.0; t += 2.5) {
+            const LinePoint q = pointAlong(l, c * 40.0 + t);  // on the lower loop; `at` 0.2 m to its right
+            const V3 at{float(q.pos.x + 0.2 * q.dir.y), float(q.pos.y - 0.2 * q.dir.x), kO.z};
+            const LineSpot low = project(l, {at.x, at.y, kO.z + 0.5f});
+            CHECK(near(low.along, c * 40.0 + t, 1e-3) && near(low.off, 0.2, 1e-3) && low.level && low.stacked);
+            CHECK(!low.first && !low.last);
+            const LineSpot high = project(l, {at.x, at.y, kO.z + 4.5f});
+            CHECK(near(high.along, upper + c * side + t - 0.3, 1e-3) && near(high.off, 0.1, 1e-3));
+            CHECK(high.level && !high.stacked);
+            const LineSpot over = project(l, {at.x, at.y, kO.z + 14.f});
+            CHECK(sameSpot(over, high) && !over.level && !over.stacked);
+            const LineSpot none = project(l, {at.x, at.y, std::nanf("")});
+            CHECK(sameSpot(none, high) && !none.level && !none.stacked);
+            double along = 0;
+            CHECK(near(sideOf(l, {at.x, at.y, kO.z + 0.5f}, &along, nullptr), -0.2, 1e-3) && along == low.along);
+        }
+    Random r{0x9E3779B97F4A7C15ull};
+    auto any = [&](double most) { return most * (2.0 * (r.next() / 4294967296.0) - 1.0); };  // within most either way
+    for (int k = 0; k < 3000; ++k) {
+        const int kind = k % 3;  // every height the same; every height not a number; and the place's not a number
+        const float z = kind == 1 ? std::nanf("") : float(kO.z + any(30));
+        std::vector<V3> v{{float(kO.x + any(500)), float(kO.y + any(500)), z}};
+        double h = any(kPi);
+        for (int i = 1 + r.below(30); i > 0; --i) {
+            h += any(1.5);
+            const double len = 0.06 + 20.0 * (r.next() / 4294967296.0);
+            v.push_back({float(v.back().x + len * std::cos(h)), float(v.back().y + len * std::sin(h)), z});
+        }
+        const RouteLine line = lineThrough(v, false);
+        if (line.pts.size() < 2) continue;
+        const V3 base = line.pts[size_t(r.below(int(line.pts.size())))];
+        const V3 p{float(base.x + any(40)), float(base.y + any(40)), kind == 2 ? std::nanf("") : float(z + any(4))};
+        const LineSpot s = project(line, p);
+        CHECK(sameSpot(s, flatProject(line, p)) && s.level == (std::fabs(double(z) - p.z) <= kLevelSame) && !s.stacked);
+    }
+}
+
+// A multi-storey car park as the game's route goes up it: 60 m north to kO; round a rectangle 60 m north, 30 m east,
+// 60 m south and 30 m west, clockwise, its west side a ramp 4 m up; round again 0.5 m inside it, 4 m higher; then
+// 160 m north on the roof, 1 m inside the first round. So each round lies 0.5 m to the right of the one below it. A
+// point every 10 m and at every corner.
+static std::vector<probe::V3> carPark() {
+    std::vector<probe::V3> v;
+    for (int i = -6; i <= 0; ++i) v.push_back({kO.x, kO.y + 10.f * float(i), kO.z});
+    const double cx[5] = {0, 0, 30, 30, 0}, cy[5] = {0, 60, 60, 0, 0};  // the corners, round and back to the first
+    for (int lap = 0; lap < 2; ++lap) {
+        const double in = 0.5 * lap;
+        auto corner = [&](int c, double up) {
+            return probe::V3{float(kO.x + cx[c] + (cx[c] ? -in : in)), float(kO.y + cy[c] + (cy[c] ? -in : in)),
+                             float(kO.z + 4.0 * lap + up)};
+        };
+        if (lap > 0) v.push_back(corner(0, 0));
+        for (int c = 1; c <= 4; ++c) {
+            const int pieces = c % 2 ? 6 : 3;
+            for (int k = 1; k <= pieces; ++k)
+                v.push_back(probe::between(corner(c - 1, 0), corner(c, c == 4 ? 4 : 0), double(k) / pieces));
+        }
+    }
+    for (int i = 0; i <= 16; ++i) v.push_back({kO.x + 1.f, kO.y + 1.f + 10.f * float(i), kO.z + 8.f});
+    return v;
+}
+
+// A drive up the car park (carPark), the car 0.4 m to the right of the smoothed route and 0.5 m over it, 0.5 m a step,
+// with the line made as the plugin makes it (lineAhead) and the game trimming the route's head as in checkSmoothDrive.
+// The car lies 0.1 m (x and y) from the round above its own, and the arrows of one round over or under those of the
+// next. No arrow is given up, slides or ever changes its height; the car's place along the route never falls back and
+// is where it drives; the arrows laid are as many as the way driven and the spacing say, less what the two ends cost,
+// never more than the reach holds; and the route is said to pass over or under the car (stacked).
+static void checkLevelsDrive(float spacing, double nose) {
+    using namespace probe;
+    const std::vector<V3> pts = carPark();
+    const RouteLine full = lineThrough(pts);
+    RouteLine steady{}, raw{}, kept{}, was{}, eased{}, ahead{};
+    std::vector<V3> work;
+    smoothLine(full, steady, work);
+    ArrowRun run;
+    SimProps props;
+    std::map<int, float> height;  // each arrow's height as it was laid
+    size_t first = 0;
+    int placed = 0, passed = 0, stacked = 0;
+    double last = -1;  // the car's place along the smoothed route at the step before
+    const float reach = kArrowReachDefault;
+    for (int k = 0; 10.0 + 0.5 * k + nose < lineLength(steady) - 1.0; ++k) {
+        const double s = 10.0 + 0.5 * k;
+        const LinePoint c = pointAlong(steady, s);
+        const V3 car{float(c.pos.x + 0.4 * c.dir.y), float(c.pos.y - 0.4 * c.dir.x), c.pos.z + 0.5f};
+        const double me = project(full, car).along;
+        const bool ahead2 = (k / 40) % 2 == 1;
+        while (first + 2 < pts.size() && (ahead2 ? full.at[first] < me + 2.0 : full.at[first + 1] <= me - 1.0)) ++first;
+        readLine(pts, first, raw, reach);
+        std::swap(kept, was);
+        lineAhead(was, raw, car, reach, kept, eased, ahead, work);
+        const ArrowTick r = step(run, ahead, car, spacing, nose, props, reach);
+        CHECK(r.gaveUp == 0 && r.sliding == 0 && r.distant == 0 && props.moved.empty() && run.leaving.empty());
+        CHECK(run.farSince < 0 && !r.otherLevel && props.used.size() <= size_t(mostAt(reach, spacing)));
+        placed += r.placed;
+        passed += r.passed;
+        stacked += r.stacked;
+        for (int p : props.placed) height[p] = props.laid[size_t(p)].z;
+        for (const PlacedArrow& a : run.arrows) CHECK(a.pos.z == height[a.prop]);
+        const double along = project(steady, car).along;
+        CHECK(along >= last && near(along, s, 0.1));
+        last = along;
+    }
+    CHECK(stacked > 100 && placed == passed + int(run.arrows.size()));
+    CHECK(passed > int((lineLength(steady) - 40.0) / spacing));
+}
+
+// The route laid anew on the storey above the arrows, same plan: the arrows laid along the straight route, the car
+// standing, then the route 4 m higher. The first arrow's place lies on another level, 4 m above it (otherLevel,
+// levelBy), and every arrow is the far tail: nothing moves, nothing is aimed or laid, and after kRouteSettle all are
+// given up at once. Then new ones are laid on the new route, at its height.
+static void checkLevelsAnew(float spacing, double nose) {
+    using namespace probe;
+    const std::vector<V3> low = straightRoute(0.f);
+    std::vector<V3> high = low;
+    for (V3& p : high) p.z += 4.f;
+    ArrowRun run;
+    SimProps props;
+    const double y = 50;
+    fillStraight(run, low, y, spacing, nose, props);
+    const size_t had = run.arrows.size();
+    RouteLine line{};
+    readBehind(high, y, line);
+    const double from = (props.now + 1) * kTick;  // the first step on the route above
+    int given = 0, laid = 0;
+    for (int k = 0; k < 90; ++k) {
+        const ArrowTick r = step(run, line, carNorth(y), spacing, nose, props);
+        CHECK(props.moved.empty() && props.aims.empty() && r.sliding == 0 && !r.stacked);
+        given += r.gaveUp;
+        if (props.now * kTick - from < kRouteSettle) {
+            CHECK(r.gaveUp == 0 && r.placed == 0 && run.arrows.size() == had && run.farSince >= 0);
+            CHECK(r.otherLevel && near(r.levelBy, 4.0, 1e-4));
+            continue;
+        }
+        CHECK(given == int(had));
+        laid += r.placed;
+        for (int p : props.placed) {
+            const LineSpot s = project(line, props.laid[size_t(p)]);
+            CHECK(s.level && s.off < 1e-3 && props.laid[size_t(p)].z == kO.z + 4.f);
+        }
+    }
+    CHECK(had > 10 && given == int(had) && laid > 10 && run.farSince < 0);
+}
+
+// The line's ends on a hill: an arrow nearest one of the line's ends keeps the end rules (atEnd) however far the end
+// lies under it, and is never far for its level. The arrows laid out to the reach along a straight route rising 10 cm a
+// metre, the car standing 50 m along it; then the line read shorter, from 10 m behind the car to 40 m ahead of it, as
+// part of a longer route: the arrows past its end lie up to 16 m over it, more than kLevelSame those more than 20 m
+// past it. And the route falling as steeply, the line's first point 40 m ahead of the car (the game has trimmed it past
+// the arrows, as in checkBeforeLine): the arrows short of that point lie over it, more than kLevelSame those more than
+// 20 m short of it. Both times every arrow stays where it is for twice kRouteSettle: nothing is given up, moved, passed
+// or laid, and no place on another level is reported (otherLevel).
+static void checkLevelsEnds(float spacing, double nose) {
+    using namespace probe;
+    const double y = 50;
+    for (double rise : {0.1, -0.1}) {
+        const bool last = rise > 0;  // the line's last point under the arrows; else its first
+        std::vector<V3> hill = straightRoute(0.f);
+        for (V3& p : hill) p.z = float(kO.z + rise * (double(p.y) - kO.y));
+        const V3 car{kO.x + 3.f, float(kO.y + y), float(kO.z + rise * y + 0.7)};
+        ArrowRun run;
+        SimProps props;
+        RouteLine line{};
+        readBehind(hill, y, line);
+        for (int k = 0; k < 30; ++k) step(run, line, car, spacing, nose, props);
+        const std::vector<PlacedArrow> had = run.arrows;
+        if (last) {
+            readLine(std::vector<V3>(hill.begin() + 4, hill.begin() + 10), 0, line);
+            line.whole = false;
+        } else {
+            readLine(hill, size_t((y + 40) / 10), line);
+        }
+        int over = 0;  // arrows nearest that end, more than kLevelSame over it
+        for (const PlacedArrow& a : had) {
+            const LineSpot s = project(line, a.pos);
+            over += (last ? s.last : s.first) && !s.level;
+        }
+        CHECK(had.size() >= size_t((kArrowReachDefault - kArrowFirst) / spacing) && over > 0);
+        for (int k = 0; k < 40; ++k) {
+            const ArrowTick r = step(run, line, car, spacing, nose, props);
+            CHECK(r.gaveUp == 0 && r.placed == 0 && r.hidden == 0 && r.sliding == 0 && !r.otherLevel);
+            CHECK(props.moved.empty() && run.farSince < 0 && run.leaving.empty());
+        }
+        CHECK(run.arrows.size() == had.size());
+        for (size_t k = 0; k < had.size() && k < run.arrows.size(); ++k)
+            CHECK(run.arrows[k].prop == had[k].prop && same(run.arrows[k].pos, had[k].pos));
+    }
+}
+
+// A route whose later part crosses the road out on a bridge: north from kO for 300 m, east 100 m, south 300 m, then
+// west along kO's y, straight over kO, to 100 m west of it, a point every 10 m; all of it after the way out `up` metres
+// higher, the way west rising `rise` a metre from 20 m west of kO on.
+static std::vector<probe::V3> bridgeRoute(float up, float rise = 0.f) {
+    std::vector<probe::V3> v;
+    for (int i = 0; i < 30; ++i) v.push_back({kO.x, kO.y + 10.f * float(i), kO.z});
+    for (int i = 0; i < 10; ++i) v.push_back({kO.x + 10.f * float(i), kO.y + 300.f, kO.z + up});
+    for (int i = 0; i < 30; ++i) v.push_back({kO.x + 100.f, kO.y + 300.f - 10.f * float(i), kO.z + up});
+    for (int i = 0; i <= 20; ++i) {
+        const float x = 100.f - 10.f * float(i);
+        v.push_back({kO.x + x, kO.y, kO.z + up + rise * std::max(-x - 20.f, 0.f)});
+    }
+    return v;
+}
+
+// The hints' stretch on bridgeRoute, the car on the way out at kO: 4 m up or down, none. At the car's height, the
+// stretch as on one level: every inner point on the way west within kNearOut, the nearest one kO's; 1.5 m up, the same
+// one 1.5 m higher. Rising 10 cm a metre, it ends where the way west climbs more than kLevelSame from the car, every
+// inner point within that. besideAhead: a point beside the line ahead is beside it 1.5 m above or below it too, and
+// not 4 m above or below.
+static void checkNearLevels() {
+    using namespace probe;
+    const V3 car = carOut(0);
+    const double from = kArrowReachDefault;
+    RouteLine flat{}, s{};
+    double along = -1;
+    CHECK(!nearStretch(bridgeRoute(4.f), car, from, s) && s.pts.empty());
+    CHECK(!nearStretch(bridgeRoute(-4.f), car, from, s) && s.pts.empty());
+    CHECK(nearStretch(bridgeRoute(0.f), car, from, flat, &along) && flat.pts.size() >= 3);
+    for (size_t i = 1; i + 1 < flat.pts.size(); ++i) CHECK(flat.pts[i].y == kO.y && flat.pts[i].z == kO.z);
+    if (flat.pts.size() >= 3)
+        CHECK(flatDist(flat.pts.front(), car) > kNearOut && flatDist(flat.pts.back(), car) > kNearOut);
+        CHECK(flat.pts.size() == 19);
+    CHECK(near(along, 300 + 100 + 300 + 100, 1e-3));  // the way west's point at kO
+    CHECK(nearStretch(bridgeRoute(1.5f), car, from, s) && s.pts.size() == flat.pts.size() && s.at == flat.at);
+    for (size_t i = 0; i < s.pts.size() && i < flat.pts.size(); ++i)
+        CHECK(s.pts[i].x == flat.pts[i].x && s.pts[i].y == flat.pts[i].y && s.pts[i].z == flat.pts[i].z + 1.5f);
+    CHECK(nearStretch(bridgeRoute(0.f, 0.1f), car, from, s) && s.pts.size() >= 3 && s.pts.size() < flat.pts.size());
+    for (size_t i = 1; i + 1 < s.pts.size(); ++i) CHECK(std::fabs(double(s.pts[i].z) - car.z) <= kLevelSame);
+    if (s.pts.size() >= 3)
+        CHECK(std::fabs(double(s.pts.back().z) - car.z) > kLevelSame && s.pts.back().x > kO.x - kNearOut);
+    const RouteLine l = lineThrough({kO, V3{kO.x, kO.y + 100, kO.z}});
+    for (float z : {0.f, 1.5f, -1.5f, 4.f, -4.f})
+        CHECK(besideAhead(l, -10, 200, V3{kO.x + 1, kO.y + 50, kO.z + z}) == (std::fabs(z) <= kLevelSame));
+}
+
+// ---- lane steps -----------------------------------------------------------------------------------------------------
+// The frames the lane-step checks lay their roads in: three ways round, each from another place.
+struct Frame {
+    probe::V3 o;  // the frame's origin
+    double deg;   // the way ahead, turned this many degrees from north (counter-clockwise)
+    double ax() const { return -std::sin(deg * kPi / 180.0); }
+    double ay() const { return std::cos(deg * kPi / 180.0); }
+    // The point `along` metres ahead of o and `left` metres to its left, rising `rise` a metre along.
+    probe::V3 at(double along, double left, double rise = 0) const {
+        return {float(o.x + along * ax() - left * ay()), float(o.y + along * ay() + left * ax()),
+                float(o.z + rise * along)};
+    }
+    double along(const probe::V3& p) const { return (double(p.x) - o.x) * ax() + (double(p.y) - o.y) * ay(); }
+    double left(const probe::V3& p) const { return (double(p.y) - o.y) * ax() - (double(p.x) - o.x) * ay(); }
+};
+const Frame kFrames[] = {{kO, 0.0}, {{1250.5f, 3871.25f, -2.f}, 117.0}, {{-830.f, 512.f, 60.f}, -63.4}};
+
+// A straight road in a frame: a point every 10 m from `back` metres before the step to its start, at along 0; the
+// step's end `run` metres along, `side` metres to the left; then a point every 10 m for `on` metres. Rising `rise` a
+// metre along.
+static std::vector<probe::V3> stepRoad(const Frame& f, double side, double run, double rise = 0, double back = 100,
+                                       double on = 100) {
+    std::vector<probe::V3> v;
+    for (double a = -back; a <= 0; a += 10) v.push_back(f.at(a, 0, rise));
+    for (double a = run; a <= run + on; a += 10) v.push_back(f.at(a, side, rise));
+    return v;
+}
+
+// A shape as measured, "along/left" pairs in metres, laid in a frame.
+static std::vector<probe::V3> measured(const Frame& f, const char* shape) {
+    std::vector<probe::V3> v;
+    for (const char* s = shape; *s;) {
+        char* end = nullptr;
+        const double along = std::strtod(s, &end), left = std::strtod(end + 1, &end);
+        v.push_back(f.at(along, left));
+        s = end;
+        while (*s == ' ') ++s;
+    }
+    return v;
+}
+
+static bool sameLine(const probe::RouteLine& a, const probe::RouteLine& b) {
+    return a.pts.size() == b.pts.size() && a.at == b.at && a.whole == b.whole &&
+           std::equal(a.pts.begin(), a.pts.end(), b.pts.begin(), same);
+}
+
+// Where checkStretch has come to in the line as eased (out) and in the line it was made from (in).
+struct Walk {
+    size_t in, out;
+};
+
+// Out against in from w on, in's lane step between its points i and j eased over [mid - h, mid + h] (mid the step's
+// middle along in): in's points before that stretch are out's, to the bit; then out holds the stretch's points, one
+// every kStepEvery from mid - h and the last at mid + h (none where it would repeat the point before it), each where
+// easeSteps' rule puts it, worked out here from in's points, within a millimetre, at its base point's height. On a
+// straight road in frame f (`straight`) each lies as far along the road as in's own point there, and as far across as
+// the smoothstep says, from the lane before the step to the lane after it, within 2 mm; so two neighbours lie no
+// further apart across than the smoothstep's steepest allows for the kStepEvery between them, and a centimetre.
+// Returns where the walk has come to: just past the stretch in both lines.
+static Walk checkStretch(const probe::RouteLine& in, const probe::RouteLine& out, const Frame& f, size_t i, size_t j,
+                         double h, Walk w, bool straight = true) {
+    using namespace probe;
+    const V3 pi = in.pts[i], pj = in.pts[j];
+    const V3 back = pointAlong(in, in.at[i] - kStepBase).pos, on = pointAlong(in, in.at[j] + kStepBase).pos;
+    const double al = flatDist(back, pi), cl = flatDist(pj, on);
+    const double ax = (double(pi.x) - back.x) / al, ay = (double(pi.y) - back.y) / al;
+    const double cx = (double(on.x) - pj.x) / cl, cy = (double(on.y) - pj.y) / cl;
+    const double ml = std::hypot(ax + cx, ay + cy), mx = (ax + cx) / ml, my = (ay + cy) / ml;
+    const double side = mx * (double(pj.y) - pi.y) - my * (double(pj.x) - pi.x);
+    const double mid = (in.at[i] + in.at[j]) / 2.0, lo = mid - h, hi = mid + h;
+    const double fromLeft = f.left(pi), frameSide = f.left(pj) - fromLeft;
+    for (; w.in < in.pts.size() && in.at[w.in] < lo; ++w.in, ++w.out)
+        CHECK(w.out < out.pts.size() && same(out.pts[w.out], in.pts[w.in]));
+    double was = 0;
+    for (int k = 0;; ++k) {
+        const double d = std::min(lo + k * double(kStepEvery), hi), u = (d - lo) / (hi - lo);
+        const V3 base = pointAlong(in, d).pos;
+        const double across = mx * (double(base.y) - pi.y) - my * (double(base.x) - pi.x);
+        const double made = d <= in.at[i] ? 0.0 : d >= in.at[j] ? 1.0 : std::min(std::max(across / side, 0.0), 1.0);
+        const double shift = side * (u * u * (3.0 - 2.0 * u) - made);
+        const V3 want{float(base.x - my * shift), float(base.y + mx * shift), base.z};
+        if (w.out > 0 && w.out <= out.pts.size() && flatDist(out.pts[w.out - 1], want) <= kLineRepeat) {
+            if (d >= hi) break;
+            continue;
+        }
+        CHECK(w.out < out.pts.size());
+        if (w.out >= out.pts.size()) return w;
+        const V3 q = out.pts[w.out++];
+        CHECK(flatDist(q, want) <= 1e-3 && q.z == base.z);
+        if (straight) {
+            const double left = f.left(q) - fromLeft;
+            CHECK(near(f.along(q), f.along(base), 2e-3) && near(left, frameSide * smoothStep(u), 2e-3));
+            const double steepest = kSmoothstepSteepest * std::fabs(frameSide) / (2 * h);
+            if (k > 0) CHECK(std::fabs(left - was) <= steepest * kStepEvery + 0.01);
+            was = left;
+        }
+        if (d >= hi) break;
+    }
+    while (w.in < in.pts.size() && in.at[w.in] <= hi + kLineRepeat) ++w.in;
+    return w;
+}
+
+// The rest of out is the rest of in, to the bit.
+static void checkTail(const probe::RouteLine& in, const probe::RouteLine& out, Walk w) {
+    CHECK(out.pts.size() - w.out == in.pts.size() - w.in && out.whole == in.whole);
+    for (; w.in < in.pts.size() && w.out < out.pts.size(); ++w.in, ++w.out) CHECK(same(out.pts[w.out], in.pts[w.in]));
+}
+
+// easeSteps on a straight road with a lane step 3.7 m to the right (and one to the left) between two points 6 m apart,
+// the road rising 5 cm a metre, in each frame: in's points outside the eased stretch, mid - 20 to mid + 20 m along it
+// (mid the step's middle), are out's, to the bit; across it the way across rises monotonely from 0 to 3.7 as the
+// smoothstep, half of it at the middle (within 5 cm), two neighbours no further apart than its steepest allows (1.5 *
+// 3.7 / 40 a metre, and a centimetre); every point at the road's own height (checkStretch). Eased: one found, one
+// eased, 3.7 m to the right, 6 m of road, its middle ahead of the car's place as it lies, over 40 m; with the car past
+// the middle, nothing ahead. Fewer than two points: out empty.
+static void checkStepEased() {
+    using namespace probe;
+    for (const Frame& f : kFrames)
+        for (double side : {-3.7, 3.7}) {
+            const RouteLine in = lineThrough(stepRoad(f, side, 6.0, 0.05), false);
+            RouteLine out{};
+            const double mid = (in.at[10] + in.at[11]) / 2.0, me = mid - 53.0;
+            const Eased e = easeSteps(in, me, out);
+            CHECK(e.found == 1 && e.eased == 1 && near(e.side, side, 1e-3) && near(e.run, 6.0, 1e-3));
+            CHECK(near(e.ahead, 53.0, 1e-9) && e.over == 40.0 && out.pts.size() == in.pts.size() - 4 + 21);
+            checkTail(in, out, checkStretch(in, out, f, 10, 11, 20.0, Walk{0, 0}));
+            bool half = false;
+            for (const V3& q : out.pts) {
+                CHECK(near(q.z, f.o.z + 0.05 * f.along(q), 2e-3));
+                if (near(f.along(q), 3.0, 1e-2)) half = near(f.left(q), side / 2.0, 0.05);
+            }
+            CHECK(half);
+            const Eased past = easeSteps(in, mid + 1.0, out);
+            CHECK(past.found == 1 && past.eased == 1);
+            CHECK(past.side == 0 && past.run == 0 && past.ahead == 0 && past.over == 0);
+        }
+    RouteLine out{};
+    const Eased none = easeSteps(lineThrough({kO}), 0.0, out);
+    CHECK(none.found == 0 && none.eased == 0 && out.pts.empty() && out.whole);
+    CHECK(easeSteps(lineThrough({}, false), 0.0, out).found == 0 && out.pts.empty() && !out.whole);
+}
+
+// The three shapes measured in the game, each laid in three frames: the first gives one lane step, between its points
+// 0.0/0.0 and 16.2/-4.6, 4.2 m to the right, eased over 40 m (the bend's end before it is none); the zig-zag at a
+// junction and the road's own move of 2.4 m over 20 m give none, out being in to the bit. And none on made roads: a
+// step of 2 m, one of 6 m, one of 3.7 m over 30 m of road, one between stretches 8 degrees apart, one with a 30 degree
+// corner 10 m before it, one with that corner 10 m after it, one with the road weaving before it, one after it. And a
+// step that starts with a slight piece, 0.7 m to the right over 6 m of road, then makes the rest, 3.3 m more over 3 m:
+// the pair over the main move qualifies first, and is widened back to the point before the slight piece, one step 4 m
+// to the right over 9 m of road, eased over 40 m about its own middle.
+static void checkStepShapes() {
+    using namespace probe;
+    const char* const one = "-50.7/8.2 -45.0/8.0 -36.5/6.2 -28.0/3.8 -23.4/1.8 -18.8/0.0 -15.6/-0.2 -12.5/-0.4 "
+                            "-8.2/-0.6 -4.1/0.1 0.0/0.0 2.6/-1.6 8.5/-4.1 16.2/-4.6 36.7/-5.9 55.3/-7.0 66.8/-7.6 "
+                            "71.5/-7.9 80.7/-5.1 82.7/3.2";
+    const char* const zigzag = "-33/-21.6 -27/-16.5 -19/-9.7 -12/-3.3 -7/0.4 -3/2.1 0/0.0 1/-1.2 4/-4.8 8/-6.2 13/-3.6 "
+                               "18/-1.0 23/1.9 28/4.4 33/6.9";
+    const char* const own = "-58.0/-0.5 -49.2/0.0 -40.5/0.2 -31.8/0.5 -25.6/0.6 -19.2/0.6 -13.7/0.5 -8.2/0.3 0.0/0.0 "
+                            "9.9/1.1 19.8/2.4 31.9/2.4 44.0/2.5 66.2/8.8 72.6/30.6 72.3/35.7 71.9/44.5";
+    RouteLine out{};
+    auto none = [&](const std::vector<V3>& pts) {
+        const RouteLine in = lineThrough(pts);
+        const Eased e = easeSteps(in, 0.0, out);
+        CHECK(e.found == 0 && e.eased == 0 && e.side == 0 && e.over == 0 && sameLine(out, in));
+    };
+    for (const Frame& f : kFrames) {
+        const RouteLine in = lineThrough(measured(f, one));
+        CHECK(in.pts.size() == 20);
+        const Eased e = easeSteps(in, 0.0, out);
+        CHECK(e.found == 1 && e.eased == 1 && e.over == 40.0);
+        CHECK(near(e.side, -4.177, 0.01) && near(e.run, 16.314, 0.01));
+        CHECK(near(e.ahead, (in.at[10] + in.at[13]) / 2.0, 1e-9) && out.whole);
+        checkTail(in, out, checkStretch(in, out, f, 10, 13, 20.0, Walk{0, 0}, false));
+        std::vector<V3> slight;
+        for (double a = -100; a <= 0; a += 10) slight.push_back(f.at(a, 0));
+        slight.push_back(f.at(6.0, -0.7));
+        for (double a = 9; a <= 109; a += 10) slight.push_back(f.at(a, -4.0));
+        const RouteLine back = lineThrough(slight);
+        const Eased b = easeSteps(back, 0.0, out);
+        CHECK(b.found == 1 && b.eased == 1 && b.over == 40.0 && near(b.side, -4.0, 1e-3) && near(b.run, 9.0, 1e-3));
+        CHECK(near(b.ahead, (back.at[10] + back.at[12]) / 2.0, 1e-9));
+        checkTail(back, out, checkStretch(back, out, f, 10, 12, 20.0, Walk{0, 0}));
+        none(measured(f, zigzag));
+        none(measured(f, own));
+        none(stepRoad(f, 2.0, 6.0));
+        none(stepRoad(f, -6.0, 6.0));
+        none(stepRoad(f, 3.7, 30.0));
+        std::vector<V3> turned = stepRoad(f, 0, 0, 0, 100, 0);  // the road before; after it, one 8 degrees to the left
+        const Frame g{f.at(6.0, -3.7), f.deg + 8.0};
+        for (double a = 0; a <= 100; a += 10) turned.push_back(g.at(a, 0));
+        none(turned);
+        // The step 3.7 m to the right over 6 m, the road turning 30 degrees at a corner 10 m before its start: the road
+        // before the corner comes from 30 degrees to the left.
+        const Frame before{f.at(-10.0, 0), f.deg + 30.0};
+        std::vector<V3> v;
+        for (double d = 90; d >= 10; d -= 10) v.push_back(before.at(-d, 0));
+        v.push_back(f.at(-10.0, 0));
+        for (double a = 0; a <= 106; a += a == 0 ? 6 : 10) v.push_back(f.at(a, a == 0 ? 0 : -3.7));
+        none(v);
+        // ...and at a corner 10 m after its end, the road after it turning 30 degrees to the left.
+        const Frame after{f.at(16.0, -3.7), f.deg + 30.0};
+        v.clear();
+        for (double a = -100; a <= 0; a += 10) v.push_back(f.at(a, 0));
+        v.push_back(f.at(6.0, -3.7));
+        v.push_back(f.at(16.0, -3.7));
+        for (double d = 10; d <= 90; d += 10) v.push_back(after.at(d, 0));
+        none(v);
+        // ...and with the road weaving 16 degrees each way over the 16 m before the step, or after it: it runs the
+        // same way over those 16 m as after the step, but not straight.
+        const double weave = 8.0 * std::tan(16.0 * kPi / 180.0);
+        for (bool before : {true, false}) {
+            v.clear();
+            for (double a = -100; a <= -20; a += 10) v.push_back(f.at(a, 0));
+            if (before) {
+                v.push_back(f.at(-16.0, 0));
+                v.push_back(f.at(-8.0, weave));
+            } else {
+                v.push_back(f.at(-10.0, 0));
+            }
+            v.push_back(f.at(0, 0));
+            v.push_back(f.at(6.0, -3.7));
+            if (before) {
+                v.push_back(f.at(16.0, -3.7));
+            } else {
+                v.push_back(f.at(14.0, -3.7 + weave));
+                v.push_back(f.at(22.0, -3.7));
+            }
+            for (double a = 32; a <= 106; a += 10) v.push_back(f.at(a, -3.7));
+            none(v);
+        }
+    }
+}
+
+// Whether a line runs on unbroken: no piece of it longer than `longest`, none turning back against the one before.
+static bool unbroken(const probe::RouteLine& l, double longest) {
+    for (size_t k = 1; k < l.pts.size(); ++k) {
+        const probe::V3 a = l.pts[k - 1], b = l.pts[k];
+        if (!(probe::flatDist(a, b) <= longest)) return false;
+        if (k >= 2) {
+            const probe::V3 o = l.pts[k - 2];
+            const double along = (double(a.x) - o.x) * (double(b.x) - a.x) + (double(a.y) - o.y) * (double(b.y) - a.y);
+            if (!(along > 0)) return false;
+        }
+    }
+    return true;
+}
+
+// A 30 degree corner after a one-piece lane step 4 m to the right over 3 m of road (5 m of route), the corner 16.5 m
+// after the step's end: 19 m from the step's middle, so the stretch is 38 m long, centred on the middle; the line
+// unbroken, in's own beyond the stretch.
+static void checkStepCorner() {
+    using namespace probe;
+    for (const Frame& f : kFrames) {
+        std::vector<V3> v;
+        for (double a = -100; a <= 0; a += 10) v.push_back(f.at(a, 0));
+        v.push_back(f.at(3.0, -4.0));
+        v.push_back(f.at(19.5, -4.0));  // the corner
+        const Frame g{f.at(19.5, -4.0), f.deg + 30.0};
+        for (double d = 10; d <= 100; d += 10) v.push_back(g.at(d, 0));
+        const RouteLine in = lineThrough(v);
+        RouteLine out{};
+        const Eased e = easeSteps(in, 0.0, out);
+        CHECK(e.found == 1 && e.eased == 1 && near(e.over, 38.0, 1e-3));
+        CHECK(near(e.side, -4.0, 1e-3) && near(e.run, 3.0, 1e-3));
+        CHECK(near(e.ahead, (in.at[10] + in.at[11]) / 2.0, 1e-9));
+        checkTail(in, out, checkStretch(in, out, f, 10, 11, 19.0, Walk{0, 0}));
+        CHECK(unbroken(out, 10.0 + 1e-3));
+    }
+}
+
+// Two lane steps opposite ways, each between two points 6 m apart and 3.7 m across, their middles `apart` metres apart
+// along the route: 44 m, each eased over 40 m; 36 m, each over 36 m, the one stretch ending where the other begins. The
+// line unbroken both times, and in's own outside the stretches. Nearer still, neither is eased.
+static void checkStepPair() {
+    using namespace probe;
+    const double piece = std::hypot(6.0, 3.7);  // the step's own route
+    for (double apart : {44.0, 36.0})
+        for (const Frame& f : kFrames) {
+            std::vector<V3> v;
+            for (double a = -100; a <= 0; a += 10) v.push_back(f.at(a, 0));
+            const double second = 6.0 + apart - piece;  // where the second step begins, along
+            for (double a = 6; a < second - 0.5; a += 10) v.push_back(f.at(a, -3.7));
+            const size_t i2 = v.size();
+            v.push_back(f.at(second, -3.7));
+            for (double a = second + 6.0; a <= second + 106.0; a += 10) v.push_back(f.at(a, 0));
+            const RouteLine in = lineThrough(v);
+            RouteLine out{};
+            const Eased e = easeSteps(in, 0.0, out);
+            const double h = std::min(20.0, apart / 2.0);
+            CHECK(near((in.at[i2] + in.at[i2 + 1]) / 2.0 - (in.at[10] + in.at[11]) / 2.0, apart, 1e-3));
+            CHECK(e.found == 2 && e.eased == 2 && near(e.over, 2.0 * h, 1e-3) && near(e.side, -3.7, 1e-3));
+            const Walk w = checkStretch(in, out, f, 10, 11, h, Walk{0, 0});
+            checkTail(in, out, checkStretch(in, out, f, i2, i2 + 1, h, w));
+            CHECK(unbroken(out, 10.0 + 1e-3));
+        }
+    // Two such steps as near as the straight road each needs lets them lie, the second's start 16.5 m after the first's
+    // end: 3.7 m across over 1 m of road each, half the way between their middles (10.2 m) gives a stretch under
+    // kStepEaseLeast; 3.7 m across over 17.6 m of road each (18 m of route), half the way (17.2 m) is less than a
+    // step's own road. Both found, neither eased: out is in, to the bit.
+    for (double run : {1.0, 17.6})
+        for (const Frame& f : kFrames) {
+            std::vector<V3> v;
+            for (double a = -100; a <= 0; a += 10) v.push_back(f.at(a, 0));
+            v.push_back(f.at(run, -3.7));
+            v.push_back(f.at(run + 16.5, -3.7));
+            for (double a = 2 * run + 16.5; a <= 2 * run + 116.5; a += 10) v.push_back(f.at(a, 0));
+            const RouteLine in = lineThrough(v);
+            RouteLine out{};
+            const Eased e = easeSteps(in, 0.0, out);
+            const double mids = (in.at[12] + in.at[13]) / 2.0 - (in.at[10] + in.at[11]) / 2.0;
+            CHECK(run > 10 ? mids / 2 < in.at[11] - in.at[10] && mids >= kStepEaseLeast : mids < kStepEaseLeast);
+            CHECK(e.found == 2 && e.eased == 0 && e.over == 0 && near(e.side, -3.7, 1e-3) && sameLine(out, in));
+        }
+}
+
+// How far to the left of the road through frame f's origin a line lies where it is `along` metres along the road; NaN
+// where it does not reach.
+static double leftAt(const probe::RouteLine& l, const Frame& f, double along) {
+    for (size_t k = 1; k < l.pts.size(); ++k) {
+        const double a = f.along(l.pts[k - 1]), b = f.along(l.pts[k]);
+        if (a <= along && along <= b && b > a)
+            return f.left(l.pts[k - 1]) + (along - a) / (b - a) * (f.left(l.pts[k]) - f.left(l.pts[k - 1]));
+    }
+    return std::nan("");
+}
+
+// A drive through a lane step 3.7 m to the right between two points 6 m apart, on a straight road with a point every
+// 10 m, the car 0.5 m to the right of the route as eased and smoothed, 0.5 m a step, with the line made as the plugin
+// makes it (lineAhead) and the game trimming the route's head as in checkSmoothDrive. No arrow is ever off its place,
+// slides or is given up. From the tick the step comes into the line until the car has left its eased stretch, the
+// eased line at fixed places of the stretch, every metre, moves by no more than 2 cm, and the line ahead too where the
+// smoothing has the line it needs either side; the step is found and eased over 40 m all that time. Arrows 5 m apart
+// or less: no two neighbours lie more than 0.8 m apart across the road (without the easing, 1.3 m and more).
+static void checkStepDrive(const Frame& f, float spacing, double nose) {
+    using namespace probe;
+    std::vector<V3> pts;
+    for (double a = -300; a <= 0; a += 10) pts.push_back(f.at(a, 0));
+    for (double a = 6; a <= 606; a += 10) pts.push_back(f.at(a, -3.7));
+    const RouteLine full = lineThrough(pts);
+    RouteLine easedFull{}, steady{}, raw{}, kept{}, was{}, eased{}, ahead{};
+    std::vector<V3> work;
+    easeSteps(full, 0.0, easedFull);
+    smoothLine(easedFull, steady, work);
+    ArrowRun run;
+    SimProps props;
+    size_t first = 0;
+    double most = 0;
+    const float reach = kArrowReachDefault;
+    constexpr int kPlaces = 39;  // the fixed places: from 16 m before the step's start, every metre
+    double easedWas[kPlaces], aheadWas[kPlaces];
+    for (int q = 0; q < kPlaces; ++q) easedWas[q] = aheadWas[q] = std::nan("");
+    bool seen = false;
+    int ticks = 0;
+    for (int k = 0;; ++k) {
+        const double s = 50.0 + 0.5 * k;
+        const LinePoint c = pointAlong(steady, s);
+        const V3 car{float(c.pos.x + 0.5 * c.dir.y), float(c.pos.y - 0.5 * c.dir.x), c.pos.z + 0.7f};
+        const double carAlong = f.along(car);
+        if (carAlong > 26.0) break;  // beyond the eased stretch (to 22.5 m along) and its smoothing
+        const double me = project(full, car).along;
+        const bool ahead2 = (k / 40) % 2 == 1;
+        while (first + 2 < pts.size() && (ahead2 ? full.at[first] < me + 2.0 : full.at[first + 1] <= me - 1.0)) ++first;
+        readLine(pts, first, raw, reach);
+        std::swap(kept, was);
+        const Eased e = lineAhead(was, raw, car, reach, kept, eased, ahead, work);
+        const ArrowTick r = step(run, ahead, car, spacing, nose, props, reach);
+        CHECK(r.gaveUp == 0 && r.sliding == 0 && r.off == 0 && r.distant == 0);
+        CHECK(props.moved.empty() && run.leaving.empty());
+        for (size_t i = 1; i < run.arrows.size(); ++i)
+            most = std::max(most, std::fabs(f.left(run.arrows[i].pos) - f.left(run.arrows[i - 1].pos)));
+        if (!seen && e.found == 0) continue;
+        seen = true;
+        ++ticks;
+        CHECK(e.found == 1 && e.eased == 1);
+        if (carAlong < 2.0) CHECK(e.over == 40.0 && near(e.side, -3.7, 1e-3));
+        const double easedEnd = f.along(eased.pts.back());
+        for (int q = 0; q < kPlaces; ++q) {
+            const double along = -16.0 + q, l = leftAt(eased, f, along), m = leftAt(ahead, f, along);
+            CHECK(!std::isnan(l));
+            if (std::isnan(easedWas[q])) easedWas[q] = l;
+            CHECK(near(l, easedWas[q], 0.02));
+            if (std::isnan(m) || along + kSmoothHalf * double(kSmoothStep) + 1.0 > easedEnd) continue;
+            if (std::isnan(aheadWas[q])) aheadWas[q] = m;
+            CHECK(near(m, aheadWas[q], 0.02));
+        }
+        CHECK(near(easedWas[19], -1.85, 0.01));  // half-way across at the step's middle
+    }
+    CHECK(seen && ticks > 400);
+    if (spacing <= 5.f) CHECK(most <= 0.8 && most > 0.06 * spacing);
+}
+
+// A random run of lines straight and gently curved (a radius of 300 m or more), a point every 3 to 12 m, with up to
+// three moves to the side of 1.5 to 6.5 m over 0.5 to 25 m of road each, in random places and frames. The eased line
+// lies nowhere further from in than its widest move, is in's own (to the bit) wherever no stretch can reach, has no
+// point that is not a number, and never turns back on itself; no more steps are eased than found, nor found than
+// kStepsMost. Many of them are eased.
+static void checkStepRandom() {
+    using namespace probe;
+    Random rnd{0xA0761D6478BD642Full};
+    auto uniform = [&](double lo, double hi) { return lo + (hi - lo) * (rnd.next() / 4294967296.0); };
+    RouteLine in{}, out{};
+    int eased = 0;
+    for (int n = 0; n < 3000; ++n) {
+        const Frame f{{float(uniform(-3000, 3000)), float(uniform(-3000, 3000)), float(uniform(-50, 200))},
+                      uniform(-180, 180)};
+        const double bend = rnd.below(2) ? 0.0 : uniform(-1.0 / 300, 1.0 / 300), every = uniform(3, 12);
+        const int moves = rnd.below(4);
+        double from[3], to[3], by[3], widest = 0;
+        for (int m = 0; m < moves; ++m) {
+            from[m] = uniform(40, 140) + 160 * m;
+            to[m] = from[m] + uniform(0.5, 25);
+            by[m] = (rnd.below(2) ? 1 : -1) * uniform(1.5, 6.5);
+            widest = std::max(widest, std::fabs(by[m]));
+        }
+        // The road's point `a` along it, moved `left` across: the frame's curve, turned as it goes.
+        auto road = [&](double a) {
+            double left = 0;
+            for (int m = 0; m < moves; ++m)
+                left += by[m] * std::min(std::max((a - from[m]) / (to[m] - from[m]), 0.0), 1.0);
+            const double turn = bend * a, along = bend ? std::sin(turn) / bend : a;
+            const double side = bend ? (1 - std::cos(turn)) / bend : 0.0;
+            return f.at(along - left * std::sin(turn), side + left * std::cos(turn), 0.01);
+        };
+        std::vector<double> at;
+        for (double a = 0; a <= 520; a += every) at.push_back(a);
+        for (int m = 0; m < moves; ++m) {
+            at.push_back(from[m]);
+            at.push_back(to[m]);
+        }
+        std::sort(at.begin(), at.end());
+        lineClear(in);
+        for (double a : at) lineAdd(in, road(a));
+        in.whole = rnd.below(2);
+        const Eased e = easeSteps(in, uniform(0, 500), out);
+        CHECK(e.eased <= e.found && e.found <= kStepsMost && out.whole == in.whole);
+        eased += e.eased;
+        size_t k = 0;  // in's next point to find in out
+        bool fine = true;
+        for (size_t o = 0; o < out.pts.size(); ++o) {
+            const V3 q = out.pts[o];
+            fine = fine && !std::isnan(q.x) && !std::isnan(q.y) && !std::isnan(q.z);
+            const LineSpot s = project(in, q);
+            fine = fine && s.off <= widest + 1e-3;
+            while (k < in.pts.size() && in.at[k] < s.along - kLineRepeat) {
+                // An in point passed by: it must lie where a stretch can reach.
+                bool reach = false;
+                for (int m = 0; m < moves; ++m)
+                    reach = reach || (in.at[k] > project(in, road(from[m])).along - kStepEase / 2 - 1.0 &&
+                                      in.at[k] < project(in, road(to[m])).along + kStepEase / 2 + 1.0);
+                fine = fine && reach;
+                ++k;
+            }
+            if (k < in.pts.size() && same(q, in.pts[k])) ++k;
+        }
+        double longest = 0;
+        for (size_t k = 1; k < in.pts.size(); ++k) longest = std::max(longest, flatDist(in.pts[k - 1], in.pts[k]));
+        CHECK(fine && unbroken(out, longest + kLineRepeat + 1e-3));  // a point dropped as a repeat lengthens a piece
+    }
+    CHECK(eased > 500);
+}
+
+// The time one easeSteps call takes on a 700 m line of 512 points, a gentle bend with two lane steps in it, as the
+// plugin calls it every tick: printed, not checked (it must stay under 50 microseconds).
+static void timeEaseSteps() {
+    using namespace probe;
+    const Frame f = kFrames[1];
+    RouteLine in{}, out{};
+    for (int k = 0; k < 512; ++k) {
+        const double a = 700.0 * k / 511, turn = a / 900.0;
+        const double left = (a > 200 ? -3.7 : 0.0) + (a > 480 ? 3.7 : 0.0);
+        lineAdd(in, f.at((900.0 - left) * std::sin(turn), 900.0 * (1 - std::cos(turn)) + left * std::cos(turn)));
+    }
+    out.pts.reserve(in.pts.size() + kEasedMore);
+    out.at.reserve(in.pts.size() + kEasedMore);
+    int found = 0;
+    const int calls = 4000;
+    const auto start = std::chrono::steady_clock::now();
+    for (int c = 0; c < calls; ++c) found += easeSteps(in, 0.0, out).found;
+    const auto took = std::chrono::steady_clock::now() - start;
+    const double us = std::chrono::duration<double, std::micro>(took).count() / calls;
+    CHECK(in.pts.size() == 512 && found == 2 * calls);
+    std::printf("easeSteps on a 700 m line of 512 points: %.1f microseconds a call\n", us);
+}
+
+// ---- game memory: the regions found readable ------------------------------------------------------------------------
+// A fake address space: runs [lo, hi) one after another, sorted, each readable or not, and an ask that answers as
+// Windows does: the region holding `at` starts at at's page (rounded down to 0x1000) and runs to the end of its run;
+// an unreadable run, or an address in no run, is not readable. It counts its calls.
+struct FakeRun {
+    uintptr_t lo, hi;
+    bool readable;
+};
+struct FakeMemory {
+    std::vector<FakeRun> runs;
+    int asks = 0;
+    bool operator()(uintptr_t at, uintptr_t* lo, uintptr_t* hi) {
+        ++asks;
+        for (const FakeRun& r : runs)
+            if (r.lo <= at && at < r.hi) {
+                if (!r.readable) return false;
+                *lo = std::max(r.lo, at & ~uintptr_t(0xFFF));
+                *hi = r.hi;
+                return true;
+            }
+        return false;
+    }
+};
+
+// readMem's own two steps: a kept region holds the read, or the regions it needs are asked for and kept.
+static bool readStep(probe::Regions& r, uintptr_t addr, size_t n, FakeMemory& m) {
+    return probe::regionHolds(r, addr, n) || probe::regionCover(r, addr, n, m);
+}
+
+// Nothing kept holds nothing. One region holds a read inside it, at its start, to its end and all of it; not a byte
+// too long at either end, nor one starting a byte before it, nor one at its end (of nothing either); a read of nothing
+// inside it, at its start and at its last byte. A region of nothing, or one whose end lies before its start, keeps
+// nothing. regionsDrop keeps none.
+static void checkRegions() {
+    using namespace probe;
+    Regions r;
+    CHECK(regionsHeld(r) == 0 && !regionHolds(r, 0, 0) && !regionHolds(r, 0x10000, 1) && !regionHolds(r, 0x10000, 0));
+    regionKeep(r, 0x10000, 0x12000);
+    CHECK(regionsHeld(r) == 1);
+    CHECK(regionHolds(r, 0x11000, 8) && regionHolds(r, 0x10000, 8) && regionHolds(r, 0x11FF8, 8));
+    CHECK(regionHolds(r, 0x10000, 0x2000) && regionHolds(r, 0x11FFF, 1));
+    CHECK(!regionHolds(r, 0x10000, 0x2001) && !regionHolds(r, 0x11FF9, 8) && !regionHolds(r, 0x11FFF, 2));
+    CHECK(!regionHolds(r, 0xFFFF, 1) && !regionHolds(r, 0xFFFF, 8) && !regionHolds(r, 0xFFFF, 0));
+    CHECK(!regionHolds(r, 0x12000, 1) && !regionHolds(r, 0x12000, 0));
+    CHECK(regionHolds(r, 0x11000, 0) && regionHolds(r, 0x10000, 0) && regionHolds(r, 0x11FFF, 0));
+    CHECK(!regionHolds(r, 0x11000, SIZE_MAX) && !regionHolds(r, 0x10000, 0x2000 + uintptr_t(SIZE_MAX / 2)));
+    regionKeep(r, 0x20000, 0x20000);
+    regionKeep(r, 0x23000, 0x20000);
+    regionKeep(r, 0x12000, 0x12000);
+    regionKeep(r, 0x13000, 0x11000);
+    CHECK(regionsHeld(r) == 1 && !regionHolds(r, 0x20000, 0) && !regionHolds(r, 0x21000, 1));
+    CHECK(!regionHolds(r, 0x12000, 0));
+    CHECK(regionHolds(r, 0x10000, 0x2000) && !regionHolds(r, 0x10000, 0x2001));
+    regionsDrop(r);
+    CHECK(regionsHeld(r) == 0 && !regionHolds(r, 0x11000, 8) && !regionHolds(r, 0x11000, 0));
+}
+
+// Regions that touch, overlap, hold or are held by one kept are kept as one, which holds a read across the former
+// seam; regions with a gap between them, of a byte too, stay two. A region bridging three kept ones leaves one, for
+// each order in which the three were kept (each goes into its own entry, in that order). The join repeats until none
+// more is taken in: three set into the array by hand, in each order, the first two touching each other (which
+// regionKeep never leaves), and a region reaching only the second and the third leaves one.
+static void checkRegionsJoin() {
+    using namespace probe;
+    struct Case { uintptr_t lo1, hi1, lo2, hi2; int held; uintptr_t readLo, readHi; };
+    const Case cases[] = {
+        {0x10000, 0x11000, 0x11000, 0x12000, 1, 0x10000, 0x12000},  // touching, the second after
+        {0x11000, 0x12000, 0x10000, 0x11000, 1, 0x10000, 0x12000},  // touching, the second before
+        {0x10000, 0x12000, 0x11000, 0x13000, 1, 0x10000, 0x13000},  // overlapping
+        {0x11000, 0x13000, 0x10000, 0x12000, 1, 0x10000, 0x13000},  // overlapping, the second before
+        {0x11000, 0x12000, 0x10000, 0x13000, 1, 0x10000, 0x13000},  // the second holds the first
+        {0x10000, 0x13000, 0x11000, 0x12000, 1, 0x10000, 0x13000},  // the second is held
+        {0x10000, 0x13000, 0x10000, 0x13000, 1, 0x10000, 0x13000},  // the same twice
+        {0x10000, 0x11000, 0x12000, 0x13000, 2, 0x10000, 0x11000},  // a gap
+        {0x10000, 0x11000, 0x11001, 0x12000, 2, 0x10000, 0x11000},  // a gap of a byte
+    };
+    for (const Case& c : cases) {
+        Regions r;
+        regionKeep(r, c.lo1, c.hi1);
+        regionKeep(r, c.lo2, c.hi2);
+        CHECK(regionsHeld(r) == c.held);
+        CHECK(regionHolds(r, c.readLo, c.readHi - c.readLo) && !regionHolds(r, c.readLo, c.readHi - c.readLo + 1));
+        CHECK(!regionHolds(r, c.readLo - 1, 1));
+        if (c.held == 1) CHECK(regionHolds(r, 0x10FF8, 16) && regionHolds(r, 0x11000 - 1, 2));
+        if (c.held == 2) CHECK(!regionHolds(r, 0x10FF8, 16) && regionHolds(r, c.lo2, c.hi2 - c.lo2));
+    }
+    const uintptr_t three[3][2] = {{0x10000, 0x11000}, {0x12000, 0x13000}, {0x14000, 0x15000}};
+    int order[3] = {0, 1, 2};
+    int orders = 0;
+    do {
+        Regions r;
+        regionKeep(r, 0x40000, 0x41000);  // one more, apart from them
+        for (int k : order) regionKeep(r, three[k][0], three[k][1]);
+        CHECK(regionsHeld(r) == 4);
+        regionKeep(r, 0x10800, 0x14800);
+        CHECK(regionsHeld(r) == 2 && regionHolds(r, 0x10000, 0x5000) && !regionHolds(r, 0x10000, 0x5001));
+        CHECK(regionHolds(r, 0x40000, 0x1000));
+        ++orders;
+    } while (std::next_permutation(order, order + 3));
+    const uintptr_t chain[3][2] = {{0x10000, 0x11000}, {0x11000, 0x12000}, {0x13000, 0x14000}};
+    do {
+        Regions r;
+        for (int k = 0; k < 3; ++k) r.at[k] = Region{chain[order[k]][0], chain[order[k]][1], uint64_t(k + 1)};
+        r.clock = 3;
+        regionKeep(r, 0x11800, 0x13000);
+        CHECK(regionsHeld(r) == 1 && regionHolds(r, 0x10000, 0x4000) && !regionHolds(r, 0x10000, 0x4001));
+        ++orders;
+    } while (std::next_permutation(order, order + 3));
+    CHECK(orders == 12);
+}
+
+// kRegionsKept regions apart from each other, the first read again, then two more kept: the second and the third, used
+// longest ago, are gone; the first, the two new ones and all the others are held, and kRegionsKept are kept. With the
+// array full, a region of nothing, or one whose end lies before its start, keeps nothing and throws out nothing. A
+// region just kept is the newest: kRegionsKept + 2 kept with nothing read between leave the last two held.
+static void checkRegionsOldest() {
+    using namespace probe;
+    auto at = [](int i) { return uintptr_t(0x100000) + uintptr_t(i) * 0x10000; };
+    Regions r;
+    for (int i = 0; i < kRegionsKept; ++i) regionKeep(r, at(i), at(i) + 0x1000);
+    CHECK(regionsHeld(r) == kRegionsKept);
+    CHECK(regionHolds(r, at(0), 8));
+    regionKeep(r, at(kRegionsKept), at(kRegionsKept) + 0x1000);
+    regionKeep(r, at(kRegionsKept + 1), at(kRegionsKept + 1) + 0x1000);
+    CHECK(regionsHeld(r) == kRegionsKept);
+    CHECK(!regionHolds(r, at(1), 8) && !regionHolds(r, at(2), 8));
+    CHECK(regionHolds(r, at(0), 8) && regionHolds(r, at(kRegionsKept), 0x1000));
+    CHECK(regionHolds(r, at(kRegionsKept + 1), 0x1000));
+    bool others = true;
+    for (int i = 3; i < kRegionsKept; ++i) others = others && regionHolds(r, at(i), 0x1000);
+    CHECK(others);
+    regionKeep(r, at(1) + 0x8000, at(1) + 0x8000);
+    regionKeep(r, at(1) + 0x9000, at(1) + 0x8000);
+    CHECK(regionsHeld(r) == kRegionsKept && regionHolds(r, at(0), 8));
+    Regions s;
+    for (int i = 0; i < kRegionsKept + 2; ++i) regionKeep(s, at(i), at(i) + 0x1000);
+    CHECK(regionsHeld(s) == kRegionsKept && !regionHolds(s, at(0), 8) && !regionHolds(s, at(1), 8));
+    CHECK(regionHolds(s, at(kRegionsKept), 0x1000) && regionHolds(s, at(kRegionsKept + 1), 0x1000));
+}
+
+// regionCover over the fake address space. A read inside one run asks once and is held after. A read across two
+// readable runs asks twice, passes, and asks nothing the next time. Across a readable and an unreadable run it fails,
+// and the readable part alone is held after. A read that needs kRegionWalkMost regions passes, and one that needs one
+// more fails. An answer that does not hold the address asked fails and keeps nothing; one starting below it is fine. A
+// read of nothing asks for the region at its address. Reads in the last page below the top of the address space whose
+// end would wrap fail, and ask kRegionWalkMost times at most.
+static void checkRegionCover() {
+    using namespace probe;
+    FakeMemory m;
+    m.runs = {{0x10000, 0x20000, true}, {0x20000, 0x30000, true}, {0x30000, 0x40000, false}};
+    for (int k = 0; k <= kRegionWalkMost + 1; ++k)
+        m.runs.push_back({0x100000 + uintptr_t(k) * 0x1000, 0x101000 + uintptr_t(k) * 0x1000, true});
+    {
+        Regions r;
+        CHECK(readStep(r, 0x15008, 8, m) && m.asks == 1 && regionHolds(r, 0x15008, 8));
+        CHECK(readStep(r, 0x1F000, 0x1000, m) && m.asks == 1 && regionsHeld(r) == 1);
+    }
+    {
+        Regions r;
+        m.asks = 0;
+        CHECK(readStep(r, 0x1FFF8, 16, m) && m.asks == 2 && regionsHeld(r) == 1);
+        CHECK(readStep(r, 0x1FFF8, 16, m) && readStep(r, 0x1F000, 0x11000, m) && m.asks == 2);
+        // Its last byte cannot be read.
+        CHECK(!readStep(r, 0x1F000, 0x11001, m) && m.asks > 2 && m.asks <= 2 + kRegionWalkMost);
+    }
+    {
+        Regions r;
+        m.asks = 0;
+        CHECK(!readStep(r, 0x2FFF8, 16, m) && m.asks == 2);
+        CHECK(regionsHeld(r) == 1 && regionHolds(r, 0x2FFF8, 8) && !regionHolds(r, 0x2FFF8, 9));
+        CHECK(!regionHolds(r, 0x30000, 1) && !regionHolds(r, 0x30000, 0));
+        CHECK(!readStep(r, 0x30000, 0, m) && !readStep(r, 0x35000, 4, m) && regionsHeld(r) == 1);
+    }
+    {
+        // From the last 8 bytes of the first run of the walk into the first 8 bytes of the kRegionWalkMost-th; then
+        // into the next, which fails again the next time: the walk starts at the read's address each time.
+        const uintptr_t from = 0x100FF8, most = 0x100000 + uintptr_t(kRegionWalkMost - 1) * 0x1000 + 8;
+        const uintptr_t walked = 0x100000 + uintptr_t(kRegionWalkMost) * 0x1000;  // the end of the runs asked for
+        Regions r;
+        m.asks = 0;
+        CHECK(readStep(r, from, most - from, m) && m.asks == kRegionWalkMost && regionsHeld(r) == 1);
+        Regions s;
+        m.asks = 0;
+        CHECK(!readStep(s, from, most + 0x1000 - from, m) && m.asks == kRegionWalkMost);
+        CHECK(regionsHeld(s) == 1 && regionHolds(s, 0x100000, walked - 0x100000));
+        CHECK(!regionHolds(s, 0x100000, walked - 0x100000 + 1) && !regionHolds(s, 0x100000 - 1, 1));
+        CHECK(!readStep(s, from, most + 0x1000 - from, m) && readStep(s, from, most - from, m));
+    }
+    {
+        Regions r;
+        int asks = 0;
+        auto after = [&](uintptr_t at, uintptr_t* lo, uintptr_t* hi) {
+            ++asks;
+            *lo = at + 0x1000;
+            *hi = at + 0x2000;
+            return true;
+        };
+        auto before = [&](uintptr_t at, uintptr_t* lo, uintptr_t* hi) {
+            ++asks;
+            *lo = at - 0x1000;
+            *hi = at;
+            return true;
+        };
+        auto nothing = [&](uintptr_t at, uintptr_t* lo, uintptr_t* hi) {
+            ++asks;
+            *lo = *hi = at;
+            return true;
+        };
+        CHECK(!regionCover(r, 0x50000, 8, after) && asks == 1 && regionsHeld(r) == 0);
+        CHECK(!regionCover(r, 0x50000, 8, before) && asks == 2 && regionsHeld(r) == 0);
+        CHECK(!regionCover(r, 0x50000, 8, nothing) && asks == 3 && regionsHeld(r) == 0);
+        auto below = [&](uintptr_t at, uintptr_t* lo, uintptr_t* hi) {
+            ++asks;
+            *lo = (at & ~uintptr_t(0xFFF)) - 0x5000;
+            *hi = (at & ~uintptr_t(0xFFF)) + 0x1000;
+            return true;
+        };
+        asks = 0;
+        CHECK(regionCover(r, 0x50FF8, 8, below) && asks == 1 && regionHolds(r, 0x4B000, 0x6000) && regionsHeld(r) == 1);
+    }
+    {
+        Regions r;
+        m.asks = 0;
+        CHECK(regionCover(r, 0x15000, 0, m) && m.asks == 1 && regionHolds(r, 0x15000, 0));
+        CHECK(!regionCover(r, 0x35000, 0, m) && m.asks == 2 && regionsHeld(r) == 1);
+    }
+    {
+        // The last page below the top, readable to the last byte but one (a run cannot end above the top).
+        const uintptr_t top = UINTPTR_MAX, page = top & ~uintptr_t(0xFFF);
+        FakeMemory high;
+        high.runs = {{page - 0x1000, page, true}, {page, top, true}};
+        auto all = [&](uintptr_t, uintptr_t* lo, uintptr_t* hi) {
+            ++high.asks;
+            *lo = 0;
+            *hi = top;
+            return true;
+        };
+        for (uintptr_t addr : {page, page + 0x800, top - 8, top - 1, top}) {
+            for (size_t n : {size_t(top - addr) + 1, size_t(0x1000), size_t(SIZE_MAX)}) {
+                if (addr + n >= addr) continue;  // only reads whose end wraps
+                Regions r;
+                high.asks = 0;
+                CHECK(!readStep(r, addr, n, high) && high.asks >= 1 && high.asks <= kRegionWalkMost);
+                high.asks = 0;
+                CHECK(!regionCover(r, addr, n, all) && high.asks >= 1 && high.asks <= kRegionWalkMost);
+            }
+        }
+        Regions r;
+        high.asks = 0;
+        CHECK(readStep(r, page - 8, 16, high) && high.asks == 2 && regionHolds(r, page - 0x1000, top - page + 0x1000));
+    }
+}
+
+// The tick's pattern: 12 reads over 5 regions, back and forth between them, a tick after a tick, 1,000 of them, with
+// readStep: all the asks are the first tick's, 5 at most. After regionsDrop the next tick asks again and the one
+// after it does not. Then kRegionsKept + 4 regions far apart read in turn: every tick asks again, and every read passes
+// (the limit of what is kept).
+static void checkRegionsSteady() {
+    using namespace probe;
+    FakeMemory m;
+    // The game image's code and its data, the GPS manager, the route slots, a colour table, the icons' parts, with
+    // memory that cannot be read between them. The first read in each region is its lowest, as a later read below it
+    // would ask for the pages from there once more.
+    m.runs = {{0x140000000, 0x147000000, true},     {0x147000000, 0x14A000000, true},
+              {0x14A000000, 0x14B000000, false},    {0x20000000000, 0x20000400000, true},
+              {0x20000400000, 0x20000401000, false}, {0x30000000000, 0x30000010000, true},
+              {0x40000000000, 0x40000002000, true}, {0x50000000000, 0x50000100000, true}};
+    const std::pair<uintptr_t, size_t> reads[12] = {
+        {0x147457D40, 8},   {0x30000000030, 8},       {0x147BC7E88, 8},    {0x20000000010, 4},
+        {0x200000000A0, 0x2000}, {0x14914B7E0, 0x150}, {0x50000000010, 16}, {0x30000000038, 8},
+        {0x2000002FBA0, 4}, {0x40000000028, 8},       {0x14914B3D0, 4},    {0x500000001E0, 12},
+    };
+    Regions r;
+    int first = 0;
+    bool fine = true;
+    for (int tick = 0; tick < 1000; ++tick) {
+        for (const auto& read : reads) fine = fine && readStep(r, read.first, read.second, m);
+        if (tick == 0) first = m.asks;
+    }
+    CHECK(fine && first > 0 && first <= 5 && m.asks == first);
+    regionsDrop(r);
+    const int before = m.asks;
+    for (const auto& read : reads) readStep(r, read.first, read.second, m);
+    const int again = m.asks;
+    for (const auto& read : reads) readStep(r, read.first, read.second, m);
+    CHECK(again > before && m.asks == again);
+
+    FakeMemory far;
+    const int many = kRegionsKept + 4;
+    for (int k = 0; k < many; ++k)
+        far.runs.push_back({0x10000000 + uintptr_t(k) * 0x1000000, 0x10010000 + uintptr_t(k) * 0x1000000, true});
+    Regions s;
+    bool asked = true, passed = true;
+    for (int tick = 0; tick < 100; ++tick) {
+        const int was = far.asks;
+        for (int k = 0; k < many; ++k) passed = passed && readStep(s, far.runs[size_t(k)].lo + 0x800, 64, far);
+        asked = asked && far.asks > was;
+    }
+    CHECK(asked && passed && regionsHeld(s) == kRegionsKept);
+}
+
+// Random maps of 40 runs of 1 to 16 pages each, one run in three not readable on half of them and one in twelve on the
+// others, and 2,000 random reads on each (of nothing, of a few bytes, of up to 8 pages and of up to 64 pages), the kept
+// regions carried over from read to read: readStep never passes a read with a byte that is not readable, and when it
+// fails a read whose bytes are all readable, that read spans more than kRegionWalkMost runs. A read of nothing counts
+// as its first byte, as regionCover asks for the region at its address. Every region kept holds readable bytes only.
+// Each outcome comes often.
+static void checkRegionsRandom() {
+    using namespace probe;
+    Random rnd{0x5EED0097};
+    int passed = 0, failed = 0, tooLong = 0;
+    for (int map = 0; map < 60; ++map) {
+        FakeMemory m;
+        uintptr_t at = 0x7FF000000000 + uintptr_t(rnd.below(1 << 20)) * 0x1000;
+        for (int k = 0; k < 40; ++k) {
+            const uintptr_t size = uintptr_t(1 + rnd.below(16)) * 0x1000;
+            m.runs.push_back({at, at + size, rnd.below(map % 2 ? 3 : 12) != 0});
+            at += size;
+        }
+        const uintptr_t lo = m.runs.front().lo, hi = m.runs.back().hi;
+        // The runs [a, a + n) touches, a read of nothing its first byte's, and whether every one is readable; an
+        // address in no run is not readable.
+        auto look = [&](uintptr_t a, size_t n, int* spans) {
+            const uintptr_t end = a + std::max(n, size_t(1));
+            bool readable = a >= lo && end <= hi;
+            *spans = 0;
+            for (const FakeRun& run : m.runs)
+                if (run.lo < end && a < run.hi) {
+                    ++*spans;
+                    readable = readable && run.readable;
+                }
+            return readable;
+        };
+        Regions r;
+        bool fine = true;
+        for (int k = 0; k < 2000; ++k) {
+            const uintptr_t a = lo - 0x2000 + uintptr_t(rnd.below(int(hi - lo + 0x4000)));
+            const int kind = rnd.below(4);
+            const size_t n = kind == 0 ? 0
+                             : kind == 1 ? size_t(1 + rnd.below(64))
+                                         : size_t(rnd.below(kind == 2 ? 0x8000 : 0x40000));
+            int spans = 0;
+            const bool readable = look(a, n, &spans);
+            const bool step = readStep(r, a, n, m);
+            fine = fine && (!step || readable) && (step || !readable || spans > kRegionWalkMost);
+            if (step) ++passed;
+            else if (readable) ++tooLong;
+            else ++failed;
+            for (const Region& e : r.at)
+                if (e.lo < e.hi) {
+                    int over = 0;
+                    fine = fine && look(e.lo, e.hi - e.lo, &over);
+                }
+        }
+        CHECK(fine);
+    }
+    CHECK(passed > 40000 && failed > 20000 && tooLong > 50);
+}
+
 int main() {
     using namespace probe;
 
     // Route arrows: the line, the fade and the chevron's pose at the least, the default and the largest size, then the
     // drives with chevrons that come at once and ones that come slowly, at the least and the default reach, the
     // turn-off ahead and the route's end, the Distance row at its most, the ways the route moves or goes, the domino,
-    // Calm, the tidy rule, the aims and the arrows held closely, at each of kSpacings, each with the arrows going at
-    // the car's origin (nose 0) and at the nose the plugin takes when the game gives no box; then the nose itself, also
-    // the longest car's, at those sizes; landing on another, and the time between steps.
+    // Calm, the arrows laid beside the line while its last arrow waits (with the domino, with Calm, and with a route
+    // that keeps coming back), the tidy rule, the aims and the arrows held closely, at each of kSpacings, each with the
+    // arrows going at the car's origin (nose 0) and at the nose the plugin takes when the game gives no box; then the
+    // nose itself, also the longest car's, at those sizes; landing on another, and the time between steps.
     checkLine();
+    // The point beside the line, and the line's last arrow waiting beside it.
+    checkBesideLine();
     // The chevron's pose (rise along, rise to the right) at each tilt: level; sloping along; across; both; each clamped,
     // alone and together.
     const double poses[][2] = {{0, 0},      {0.08, 0},  {-0.12, 0}, {0, 0.05},  {0, -0.1},   {0.08, 0.06}, {-0.12, -0.04},
@@ -4995,6 +6532,11 @@ int main() {
         const ChevronPose q = chevronPose({0, 0, 0}, {0, 1, 0}, Ground{0, 0, 0}, 2.f, 30.f);
         CHECK(near(2 * kChevronHalfLong * 2.f * q.x.z, 0.45, 1e-4) && near(q.at.z, 0.03 + 0.2995, 1e-3));
     }
+    // The ground an arrow borrows from its neighbours where the probe found no road: a road's slopes turned from one
+    // arrow's way to another's, the borrowing, and when a borrowed ground is laid anew.
+    checkGroundTurned();
+    checkGroundBorrowed();
+    checkGroundDiffers();
     for (float spacing : kSpacings)
         for (double nose : {0.0, kNose}) {
             for (int reach : {kArrowReachLeast, kArrowReachDefault}) {
@@ -5019,6 +6561,9 @@ int main() {
             checkDominoDriving(spacing, nose);
             checkDominoBack(spacing, nose);
             checkCalm(spacing, nose);
+            checkBesideDomino(spacing, nose);
+            checkBesideCalm(spacing, nose);
+            checkBesideBack(spacing, nose);
             checkTidy(spacing, nose);
             checkAimBudget(spacing, nose);
             checkAimAgain(spacing, nose);
@@ -5037,6 +6582,31 @@ int main() {
     checkKeepBehind();
     checkSmoothSteady();
     for (float spacing : kSpacings) checkSmoothDrive(spacing, kNose);
+
+    // The route's levels: project where the route lies over itself (and as by x and y alone wherever all heights are
+    // equal), then at each of kSpacings a drive up a car park whose rounds lie over each other, the route laid anew
+    // a storey up, and the line's ends on a hill; the hints' stretch and the line ahead only on the car's level.
+    checkLevels();
+    for (float spacing : kSpacings)
+        for (double nose : {0.0, kNose}) {
+            checkLevelsDrive(spacing, nose);
+            checkLevelsAnew(spacing, nose);
+            checkLevelsEnds(spacing, nose);
+        }
+    checkNearLevels();
+
+    // Lane steps: one eased on a straight road, the shapes measured in the game, one widened back over a slight first
+    // piece and the ones that are no step, a corner near one, two near each other; a drive through one in each frame at
+    // each of kSpacings; a random run; and the time one easeSteps call takes, printed.
+    checkStepEased();
+    checkStepShapes();
+    checkStepCorner();
+    checkStepPair();
+    for (const Frame& f : kFrames)
+        for (float spacing : kSpacings)
+            for (double nose : {0.0, kNose}) checkStepDrive(f, spacing, nose);
+    checkStepRandom();
+    timeEaseSteps();
 
     // Nudge Me Over: sideOf, turnWithin, the nudge watch (the amount, the car's direction, the jump, a corner ahead) and
     // the nudge line; then all of it with the arrows at the least, the default and the largest spacing: the lane change
@@ -5107,6 +6677,16 @@ int main() {
     checkSoloMarks();
     checkSoloNotice();
     checkSoloTimers();
+
+    // The game's memory: the regions found readable that the plugin keeps, how they join and which goes when all are
+    // taken, the walk over regions for a read that no kept one holds, the tick's reads asking nothing once all are
+    // kept, and random maps.
+    checkRegions();
+    checkRegionsJoin();
+    checkRegionsOldest();
+    checkRegionCover();
+    checkRegionsSteady();
+    checkRegionsRandom();
 
     if (g_fails) {
         std::printf("FAILED %d of %d checks%s\n", g_fails, g_checks, g_fails > 50 ? " (the first 50 listed)" : "");

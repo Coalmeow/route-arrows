@@ -3,7 +3,7 @@
 A plugin for GTA VI that lays the game's own race arrows on the road along your GPS route, so you can follow the route
 without watching the minimap. It runs on [ViceHook](https://github.com/0x000NULL/vicehook) and needs no other mod.
 
-Version 0.9.0. It works with **one game build only** (Xbox Series title build 1794606036). On any other build it
+Version 0.9.1. It works with **one game build only** (Xbox Series title build 1794606036). On any other build it
 does not start, and says why in its log.
 
 Up to 0.8.0 Route Arrows was an add-on for [Kerosene](https://github.com/ACDevkit/Kerosene). It no longer is one. If
@@ -15,16 +15,21 @@ you use Kerosene as well, read [If you also use Kerosene](#if-you-also-use-keros
   route to its next checkpoint. A waypoint set during a mission or a race takes over at once; two seconds after it is
   reached or cleared, the arrows go back to the mission's or the race's route. Each of the three kinds of route has
   its own tab in the menu, with its own values, Show Arrows among them.
-- Lays arrows along the route ahead of you, 3 to 10 m apart and up to 500 m ahead. The game has about 70 arrows to
-  give, so 5 m apart they reach 335 m, and 500 m takes 8 m apart or more.
+- Lays arrows along the route ahead of you, 3 to 10 m apart and up to 600 m ahead. The game has about 70 arrows to
+  give, so 5 m apart they reach 335 m, and 600 m takes 9 m apart or more.
 - The arrows lie on the road and follow its slope. They can also lean back towards you, tip up, by up to 80 degrees.
+  Where the game has not loaded the road yet, an arrow takes its height and slope from the arrows next to it, until
+  the road is there.
 - They pulse in a wave that runs away from you. The wave can keep the same pace against you however fast you drive,
   run at one speed along the road, or be off.
 - Ten colours, all taken from the game's own colour table, so they follow its colour-blind settings. Each kind of
   route has its own: Route on your waypoint's route and Race pink on a mission's and a race's by default, the
   minimap's colours for them.
 - When you change lanes, the first few arrows can start in front of you and lead you back onto the route.
+- Where the game's own route line steps from one lane to the next, the arrows lead across over up to 40 m of road.
 - Dimmer arrows show where a later part of the route passes close by, such as the other side of a divided road.
+- Where the route passes over or under itself, in a multi-storey car park or on a road over the road it came along,
+  the arrows stay on their own level, and the dimmer ones show only a part of the route within 2 m of your height.
 - The arrows show only while you are in a vehicle, and fade out when you have stood still for 10 seconds. Both can be
   switched off.
 
@@ -105,7 +110,7 @@ hold one kind of route's rows. Edit the file with the game closed, or press **In
 | Size | 1 to 5 | 2 (about 1.4 m wide) |
 | Tilt | 0 to 80 degrees | 0 (flat on the road) |
 | Pulse | Off, Matches Your Speed, Constant | Matches Your Speed |
-| Distance | 50 to 500 m | 200 m |
+| Distance | 50 to 600 m | 200 m |
 | Spacing | 3 to 10 m | 5 m |
 | Lane Changes | Nudge Me Over, Follow The Route, Calm | Nudge Me Over |
 | Nearby Route Hints | on, off | on |
@@ -114,7 +119,9 @@ hold one kind of route's rows. Edit the file with the game closed, or press **In
 
 **Lane Changes.** Nudge Me Over: the first few arrows start in front of you and lead you onto the route, and the rest
 move when the game's route does. Follow The Route: they move when the game's route moves. Calm: they wait until the
-route has stayed in its new lane for two seconds, then glide over.
+route has stayed in its new lane for two seconds, then glide over. When the arrows move, they go over one after
+another, the nearest first. Arrows that appear at the far end meanwhile continue the line where it still lies, and
+move over with the rest.
 
 The **State** line at the bottom of the menu says what the arrows are doing.
 
@@ -160,6 +167,18 @@ not yet tried in the game: a mission's and a race's route with their own tabs' v
 off. Until 0.8.0 everything was driven as a Kerosene add-on. The mouse does nothing in the menu, and VISE is not
 supported.
 
+New in 0.9.1: an arrow laid where the road has not loaded yet takes its height and slope from the arrows next to it,
+rather than floating level above the road (driven once, on flat roads). Driven with no fault, but not yet judged:
+while the arrows move over for a lane change, new arrows at the far end continue the line where it still lies, so
+that none appears beside its end. Not yet tried in the game: the arrows leading across where the game's route line
+steps from one lane to the next; and the arrows staying on their own level where the route passes over or under
+itself.
+
+Also new in 0.9.1: the plugin no longer asks Windows about the game's memory before its reads on every frame. It
+checks each part of that memory once and keeps the answer. Those questions are the likely cause of the large loss of
+frame rate a user on Windows reported. The change was driven with no fault, but not yet on Windows, so whether it
+ends that loss is not known. The log now says how often the plugin asked and how long that took.
+
 0.9.0 was driven on the official ViceHook 0.14.0, the one in the with-ViceHook download. Everything before it was
 driven on the ViceHook build that ships with Kerosene 0.12.1.
 
@@ -167,8 +186,9 @@ The arrows follow only a route the game has planned, the line the minimap draws.
 a marker on the minimap and plan no route to it; there are no arrows then, until you set a waypoint or the mission
 plans a route.
 
-Beyond about 200 m the game often has no road loaded yet. Arrows placed there lie level, a little above the route's
-height, and are set down on the road once it has loaded.
+Beyond about 200 m the game often has no road loaded yet. Arrows placed there take their height and slope from the
+arrows next to them that found the road, and are set down on the road once it has loaded. With no such arrow they
+lie level, a little above the route's height.
 
 ## What it touches
 
@@ -197,7 +217,7 @@ height, and are set down on the road once it has loaded.
 ## Build
 
 The build is a cross-build on Linux: `./build.sh` first runs the tests of the plugin's logic natively
-(`test_core.cpp`, about 16 million checks), then builds `build/RouteArrows.asi` with clang-cl and lld-link.
+(`test_core.cpp`, about 20 million checks), then builds `build/RouteArrows.asi` with clang-cl and lld-link.
 
 It needs LLVM, the ViceHook SDK (its headers and `ViceHook.def`; the copy in a checkout of
 [Kerosene](https://github.com/ACDevkit/Kerosene), under `sdk/vicehook`, is the one it is built with), and an MSVC

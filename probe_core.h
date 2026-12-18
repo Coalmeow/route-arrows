@@ -16,13 +16,14 @@ struct V3 { float x, y, z; };
 constexpr float kDegToRad = 0.017453292519943295f;
 
 // ---- route arrows: the game's chevrons along the GPS route ahead, taken away as the car passes them ---------------------
-// Distances along the route and the arrows' directions use x and y only. The game trims points off the route's front as
-// the car drives and replaces them all on a reroute, so nothing here relies on a distance from the line's first point
-// staying the same from one tick to the next: each arrow keeps its own position and direction, which only a slide
-// changes.
+// Distances along the route and the arrows' directions use x and y only; which stretch of the route a place lies on
+// goes by height too (project), where the route passes over or under itself. The game trims points off the route's
+// front as the car drives and replaces them all on a reroute, so nothing here relies on a distance from the line's
+// first point staying the same from one tick to the next: each arrow keeps its own position and direction, which only
+// a slide changes.
 // The Distance and Spacing rows' ranges, whole metres along the route: how far ahead of the car the farthest arrow may
 // lie (the reach), and how far apart two arrows lie.
-constexpr int kArrowReachLeast = 50, kArrowReachDefault = 200, kArrowReachMost = 500;
+constexpr int kArrowReachLeast = 50, kArrowReachDefault = 200, kArrowReachMost = 600;
 constexpr int kArrowSpacingLeast = 3, kArrowSpacingMost = 10;
 constexpr float kArrowFirst = 8.f;                // a fresh line of arrows starts this far ahead
 constexpr float kArrowFade = 8.f;                 // an arrow fades out over this before the car's front reaches it
@@ -40,7 +41,9 @@ constexpr float kArrowRollMax = 12.f;             // degrees across it: a kerb's
 constexpr float kNormalUpLeast = 0.5f;            // the ground's normal as the game gives it points up this much or more,
 constexpr float kNormalSlack = 0.05f;             // ...and is this near unit length: else it is no road's (roadNormal)
 constexpr float kArrowClear = 0.03f;              // the chevron's lowest edge above the road
-constexpr float kNoGroundLift = 0.2f;             // an arrow laid where the probe found no road lies this far over the route
+constexpr float kNoGroundLift = 0.2f;             // an arrow laid where the probe found no road, with no ground
+                                                  // found under its run's arrows to borrow (groundBorrowed), lies
+                                                  // this far over the route
 constexpr double kGroundAgain = 0.25;             // seconds between two turns of probing again under chevrons laid where
 constexpr int kGroundAgainMax = 2;                // ...no ground was found, and the chevrons probed again in a turn at most,
 constexpr float kGroundAgainWithin = 250.f;       // ...only those this near the car: further out the game seldom has the
@@ -49,7 +52,7 @@ constexpr int kAimMax = 4;                        // slides aimed in one tick at
 constexpr int kArrowMost = 70;  // the most arrows there can be, three of them being passed or placed: the game's icons
                                 // give no more (the plugin's chevron records, less the hints')
 // The reach in effect, whole metres: the Distance row's, or where the arrows lie too close together for that, as far as
-// kArrowMost of them go at the Spacing row's (3 m apart 201 m, 5 m apart 335 m; the largest reach from 8 m apart on).
+// kArrowMost of them go at the Spacing row's (3 m apart 201 m, 5 m apart 335 m; the largest reach from 9 m apart on).
 constexpr int arrowReach(int reach, int spacing) { return std::min(reach, (kArrowMost - 3) * spacing); }
 static_assert(arrowReach(kArrowReachDefault, kArrowSpacingLeast) == kArrowReachDefault,
               "room for every arrow at the default reach and the closest spacing");
@@ -107,16 +110,30 @@ inline bool lineAdd(RouteLine& l, V3 p, double until = std::numeric_limits<doubl
 
 inline double lineLength(const RouteLine& l) { return l.at.empty() ? 0.0 : l.at.back(); }
 
+// A point of the route more than this above or below a place (the car's origin, an arrow, which keeps the route's
+// own height) lies on another level: a car park's storeys lie 3 m and more apart, a road over a road further; the
+// car's origin lies under a metre over its road.
+constexpr float kLevelSame = 2.f;
+
 struct LineSpot {
     double along;      // from the line's first point to the nearest point; before the first point and beyond the last
                        // it is measured on the end segment extended, so it is negative before the line
     double off;        // from the point to the nearest point
     bool first, last;  // the nearest point is the line's first point, or its last
+    bool level = true;     // the nearest point lies within kLevelSame of p's height: it is the nearest of those that
+                           // do. false: the line has none, and it is the nearest of all
+    bool stacked = false;  // level, and a point of the line on another level lies nearer p (x and y) than it
 };
 
-// The point of the line nearest to p. Needs two points or more.
+// The point of the line nearest to p, x and y only, of those on p's level where the line has one: each segment's
+// nearest point to p (flat) has its height by the share of the way along the segment, and a segment whose point lies
+// within kLevelSame of p's height beats one whose point does not; between two alike the nearer wins, the earlier on a
+// tie. So where the route passes over or under itself, a place is taken on its own level. With every height of the
+// line the same, and with heights that are not numbers (level with nothing), the result is the nearest point of all,
+// as by x and y alone, to the bit. Needs two points or more.
 inline LineSpot project(const RouteLine& l, V3 p) {
     LineSpot best{};
+    double otherOff = std::numeric_limits<double>::infinity();  // the nearest point of a segment not on p's level
     const size_t n = l.pts.size();
     for (size_t i = 0; i + 1 < n; ++i) {
         const V3 a = l.pts[i], b = l.pts[i + 1];
@@ -125,10 +142,14 @@ inline LineSpot project(const RouteLine& l, V3 p) {
         const double px = double(p.x) - a.x, py = double(p.y) - a.y;
         const double s = px * ux + py * uy, t = std::min(std::max(s, 0.0), len);
         const double ex = px - ux * t, ey = py - uy * t, off = std::sqrt(ex * ex + ey * ey);
-        if (i > 0 && off >= best.off) continue;
+        const double z = a.z + t / len * (double(b.z) - a.z);
+        const bool level = std::fabs(z - p.z) <= kLevelSame;
+        if (!level) otherOff = std::min(otherOff, off);
+        if (i > 0 && (level != best.level ? !level : off >= best.off)) continue;
         const bool first = i == 0 && s <= 0, last = i + 2 == n && s >= len;
-        best = {l.at[i] + (first || last ? s : t), off, first, last};
+        best = {l.at[i] + (first || last ? s : t), off, first, last, level};
     }
+    best.stacked = best.level && otherOff < best.off;
     return best;
 }
 
@@ -239,14 +260,223 @@ inline void smoothLine(const RouteLine& raw, RouteLine& out, std::vector<V3>& wo
     out.whole = raw.whole && hi >= len;
 }
 
-// The route behind the game's first point that the smoothing of the line ahead still needs. The game trims the route's
-// first points as the car drives them; smoothed without them, the line within kSmoothHalf steps of its new first point,
-// where lie the arrows the car is coming up to, would change by as much as the smoothing cut a bend there by (a metre and
-// a half and 45 degrees at a sharp corner), and those arrows would slide or be given up. So the points the game dropped
-// stay in front of the line it holds now, back to the last one kSmoothHalf steps or more behind the car (kArrowReadMax
-// of them at most), and every arrow out, all of them ahead of the car, keeps the route around it. was: the line this
-// made at the last tick; now: this tick's, as read. Only when the game has trimmed its route, now's first two points
-// being two consecutive points of was's (or its first was's last); else the route was laid again, and nothing is kept.
+// ---- lane steps -----------------------------------------------------------------------------------------------------
+// The game's own route sometimes steps from one lane to the next part-way along (after a lane change it may move only
+// the near 60 to 140 m of its line, and at some fixed places too): a whole lane within a few metres of road. Arrows on
+// it would follow it, three arrows across, which reads as a line broken apart. Where the line steps a lane sideways
+// between two stretches of straight road that run the same way, the step is eased into a lead across, over kStepEase
+// where the road runs straight that long, before the line is smoothed (lineAhead).
+constexpr float kStepWithin = 20.f;    // a lane step takes this much road at most
+constexpr float kStepBase = 16.f;      // the road before and after it is judged over this length
+constexpr float kStepTurn = 6.f;       // degrees: the road before and after runs the same way within this
+constexpr float kStepStraight = 12.f;  // degrees: a piece of straight road lies within this of the way it runs
+constexpr float kStepSideLeast = 2.5f, kStepSideMost = 5.5f;  // a lane, as the nudge judges a jump (kJumpLeast,
+                                                              // kJumpMost)
+constexpr float kStepSteep = 0.2f;      // sideways per metre of road: a lane change the road itself makes is gentler
+constexpr float kStepEase = 40.f;       // a lane step is led across over this much road where it runs straight
+constexpr float kStepEaseLeast = 24.f;  // ...and not at all where less than this is straight: the smoothing alone
+                                        // spreads a step over 16 m
+constexpr float kStepEvery = 2.f;       // the eased stretch's points lie this far apart
+constexpr int kStepsMost = 8;           // lane steps in a line at most: the rest are left as they are
+// The most points easeSteps adds to a line: an eased stretch's (one every kStepEvery over kStepEase, both ends
+// included), for each step.
+constexpr size_t kEasedMore = kStepsMost * (size_t(kStepEase / kStepEvery) + 2);
+
+// What easeSteps found in a line: its lane steps, and those of them eased; and of the nearest one whose middle lies at
+// or ahead of `me`: how far to the left it steps (negative: to the right), the road it takes, how far ahead its middle
+// lies, and the length it is eased over (0: left as found). All 0 with none ahead.
+struct Eased {
+    int found, eased;
+    double side, run, ahead, over;
+};
+
+// The line `in` with its lane steps eased, into out (through lineAdd, whole carried); me: the car's place along in.
+//
+// A lane step is a pair of in's points P[i], P[j] (i < j, path lengths `at`) with a point before the one and after the
+// other, where: at[j] - at[i] is kStepWithin or less; the line reaches kStepBase back from P[i], and every piece of it
+// in that stretch, wholly or in part, runs within kStepStraight of a, the direction from the line's point kStepBase
+// before P[i] to P[i]; the same after P[j], with c, the direction from P[j] to the line's point kStepBase on; a and c
+// lie within kStepTurn of each other; and with m their mean (unit length), v = P[j] - P[i], side = m x v (to the left
+// positive) and run = m . v: |side| from kStepSideLeast to kStepSideMost, run > 0 and |side| >= kStepSteep run. On
+// an arc the chord from P[i] to P[j] runs along the mean of the two ends' directions, so a bend alone has no side.
+// Found in order: j rising, for each j the largest i; then the pair is widened while the pair with the point after j,
+// or else the one with the point before i (never before the step found before), is one too, stepping the same way and
+// further by more than kLineRepeat (a point on along the lane after the step lies as far across but for rounding, and
+// must not move the step). The next step's i is at or after this one's j.
+//
+// A step's middle, mid = (at[i] + at[j]) / 2, is eased over [mid - h, mid + h], h being the least of kStepEase / 2;
+// how far the line runs straight before the step, from mid (back from P[i] over whole pieces while each runs within
+// kStepStraight of a, never before the line's first point); the same after it (on from P[j] against c); and half the
+// way to the middle of the step before, and of the step after. Eased only when 2 h is kStepEaseLeast or more and twice
+// the step's own road or more; else it is left as found. In the stretch a point every kStepEvery from mid - h to
+// mid + h, both ends included: in's own point s along it, moved to the left of m by side (ease - f), ease being the
+// smoothstep of (s - (mid - h)) / 2 h and f the share of the step the line has made there (0 up to P[i], 1 from P[j]
+// on, between them how far across it lies). So before the step the line leaves its lane early, after it the line
+// arrives late, and at both ends of the stretch it is in's own. Heights are in's own; in's points outside the
+// stretches are kept as they are. Fewer than two points: out is empty.
+//
+// The base points are found by walking over the pieces next to P[i] and P[j], not from the line's first point.
+// Allocates nothing once out holds in's points and kEasedMore more.
+inline Eased easeSteps(const RouteLine& in, double me, RouteLine& out) {
+    Eased e{};
+    lineClear(out);
+    out.whole = in.whole;
+    const size_t n = in.pts.size();
+    if (n < 2) return e;
+    const std::vector<V3>& p = in.pts;
+    const std::vector<double>& at = in.at;
+    const double straight = std::cos(double(kStepStraight) * kDegToRad), turn = std::cos(double(kStepTurn) * kDegToRad);
+    // Whether piece k (from p[k] to p[k + 1]) runs within kStepStraight of the unit direction (x, y).
+    auto runs = [&](size_t k, double x, double y) {
+        return (double(p[k + 1].x) - p[k].x) * x + (double(p[k + 1].y) - p[k].y) * y >= straight * (at[k + 1] - at[k]);
+    };
+    // The unit direction (x, y) between p[i] and the point `to` metres along the line, on piece k: from that point to
+    // p[i], or from p[i] to it (`on`). False where the two are one.
+    auto toward = [&](size_t i, size_t k, double to, bool on, double& x, double& y) {
+        const double t = (to - at[k]) / (at[k + 1] - at[k]);
+        const double bx = p[k].x + t * (double(p[k + 1].x) - p[k].x), by = p[k].y + t * (double(p[k + 1].y) - p[k].y);
+        const double dx = on ? bx - p[i].x : p[i].x - bx, dy = on ? by - p[i].y : p[i].y - by;
+        const double len = std::sqrt(dx * dx + dy * dy);
+        x = dx / len;
+        y = dy / len;
+        return len > 0;
+    };
+    // a, the road kStepBase before p[i], and c, the road kStepBase after p[j]: false where the line does not reach
+    // that far, or does not run straight there.
+    auto before = [&](size_t i, double& x, double& y) {
+        const double to = at[i] - kStepBase;
+        if (to < 0) return false;
+        size_t k = i;
+        while (at[k] > to) --k;  // the piece that holds the point kStepBase back
+        if (!toward(i, k, to, false, x, y)) return false;
+        for (; k < i; ++k)
+            if (!runs(k, x, y)) return false;
+        return true;
+    };
+    auto after = [&](size_t j, double& x, double& y) {
+        const double to = at[j] + kStepBase;
+        if (to > at[n - 1]) return false;
+        size_t k = j;
+        while (at[k + 1] < to) ++k;  // the piece that holds the point kStepBase on
+        if (!toward(j, k, to, true, x, y)) return false;
+        for (size_t q = j; q <= k; ++q)
+            if (!runs(q, x, y)) return false;
+        return true;
+    };
+    struct Step {
+        size_t i, j;
+        double ax, ay, cx, cy, mx, my, side, run, mid, h;
+    };
+    // Whether p[i], p[j] is a lane step, c being the road after p[j]; s takes it.
+    auto judge = [&](size_t i, size_t j, double cx, double cy, Step& s) {
+        const double road = at[j] - at[i];
+        if (road > kStepWithin) return false;
+        const double vx = double(p[j].x) - p[i].x, vy = double(p[j].y) - p[i].y;
+        // m lies within kStepTurn / 2 of c, so side lies within |v| times that angle (radians) of the side by c, and
+        // |v| is road at most: a pair whose side by c is too far from a lane's width that way is none, whatever the
+        // road before it.
+        const double byC = std::fabs(cx * vy - cy * vx), slack = road * double(kStepTurn) * kDegToRad / 2.0;
+        if (byC + slack < kStepSideLeast || byC - slack > kStepSideMost) return false;
+        double ax = 0, ay = 0;
+        if (!before(i, ax, ay) || ax * cx + ay * cy < turn) return false;
+        const double len = std::sqrt((ax + cx) * (ax + cx) + (ay + cy) * (ay + cy)), mx = (ax + cx) / len,
+                     my = (ay + cy) / len;
+        const double side = mx * vy - my * vx, run = mx * vx + my * vy, wide = std::fabs(side);
+        if (wide < kStepSideLeast || wide > kStepSideMost || !(run > 0) || wide < kStepSteep * run) return false;
+        s = {i, j, ax, ay, cx, cy, mx, my, side, run, (at[i] + at[j]) / 2.0, 0.0};
+        return true;
+    };
+    // A wider pair stepping the same way, and further.
+    auto wider = [](const Step& w, const Step& s) {
+        return w.side * s.side > 0 && std::fabs(w.side) > std::fabs(s.side) + kLineRepeat;
+    };
+    Step steps[kStepsMost];
+    int found = 0;
+    size_t from = 1;  // the first i a step may take: the step before's j
+    for (size_t j = 2; j + 1 < n && found < kStepsMost; ++j) {
+        double cx = 0, cy = 0;
+        if (!after(j, cx, cy)) continue;
+        Step s{};
+        bool hit = false;
+        for (size_t i = j - 1; i >= from && !hit && at[j] - at[i] <= kStepWithin; --i) hit = judge(i, j, cx, cy, s);
+        if (!hit) continue;
+        for (Step w{};;) {
+            double nx = 0, ny = 0;
+            if (s.j + 2 < n && after(s.j + 1, nx, ny) && judge(s.i, s.j + 1, nx, ny, w) && wider(w, s)) {
+                s = w;
+            } else if (s.i > from && judge(s.i - 1, s.j, s.cx, s.cy, w) && wider(w, s)) {
+                s = w;
+            } else {
+                break;
+            }
+        }
+        steps[found++] = s;
+        from = j = s.j;
+    }
+    const double half = kStepEase / 2.0;
+    for (int k = 0; k < found; ++k) {
+        Step& s = steps[k];
+        size_t q = s.i;  // the straight road before, then after; no further than half from mid is needed
+        while (q > 0 && at[q] > s.mid - half && runs(q - 1, s.ax, s.ay)) --q;
+        double h = std::min(half, s.mid - at[q]);
+        q = s.j;
+        while (q + 1 < n && at[q] < s.mid + half && runs(q, s.cx, s.cy)) ++q;
+        h = std::min(h, at[q] - s.mid);
+        if (k > 0) h = std::min(h, (s.mid - steps[k - 1].mid) / 2.0);
+        if (k + 1 < found) h = std::min(h, (steps[k + 1].mid - s.mid) / 2.0);
+        s.h = 2.0 * h >= kStepEaseLeast && h >= at[s.j] - at[s.i] ? h : 0.0;
+    }
+    size_t next = 0;  // in's first point not yet taken
+    for (int k = 0; k < found; ++k) {
+        const Step& s = steps[k];
+        if (!(s.h > 0)) continue;
+        ++e.eased;
+        const double lo = s.mid - s.h, hi = s.mid + s.h;
+        for (; next < n && at[next] < lo; ++next) lineAdd(out, p[next]);
+        size_t seg = next > 0 ? next - 1 : 0;  // the piece the stretch's point lies on, as pointAlong finds it
+        for (int q = 0;; ++q) {
+            const double d = std::min(lo + q * double(kStepEvery), hi);
+            while (seg + 2 < n && at[seg + 1] <= d) ++seg;
+            const double t = std::min(std::max((d - at[seg]) / (at[seg + 1] - at[seg]), 0.0), 1.0);
+            const V3 b = between(p[seg], p[seg + 1], t);
+            const double across = s.mx * (double(b.y) - p[s.i].y) - s.my * (double(b.x) - p[s.i].x);
+            const double f = d <= at[s.i] ? 0.0 : d >= at[s.j] ? 1.0 : std::min(std::max(across / s.side, 0.0), 1.0);
+            const double u = (d - lo) / (hi - lo), shift = s.side * (u * u * (3.0 - 2.0 * u) - f);
+            lineAdd(out, V3{float(b.x - s.my * shift), float(b.y + s.mx * shift), b.z});
+            if (d >= hi) break;
+        }
+        while (next < n && at[next] <= hi) ++next;
+    }
+    for (; next < n; ++next) lineAdd(out, p[next]);
+    e.found = found;
+    for (int k = 0; k < found; ++k) {
+        const Step& s = steps[k];
+        if (s.mid < me) continue;
+        e.side = s.side;
+        e.run = s.run;
+        e.ahead = s.mid - me;
+        e.over = 2.0 * s.h;
+        break;
+    }
+    return e;
+}
+
+// How far behind the car keepBehind keeps the route: a lane step's eased stretch beyond the step's middle, the step's
+// own road and the road before it that easeSteps judges.
+constexpr double kStepBehind = kStepEase / 2 + kStepWithin + kStepBase;  // 56 m
+static_assert(kStepBehind >= kSmoothHalf * double(kSmoothStep), "keepBehind keeps what the smoothing needs too");
+
+// The route behind the game's first point that the line ahead still needs. The game trims the route's first points as
+// the car drives them. Smoothed without them, the line within kSmoothHalf steps of its new first point, where lie the
+// arrows the car is coming up to, would change by as much as the smoothing cut a bend there by (a metre and a half and
+// 45 degrees at a sharp corner), and those arrows would slide or be given up. And a lane step's points must stay until
+// the car has left its eased stretch (easeSteps): without them the half of the stretch still ahead of the car would
+// fall back to the step as found, under the arrows nearest the car. So the points the game dropped stay in front of
+// the line it holds now, back to the last one kStepBehind or more behind the car, which is more than the smoothing
+// needs (kArrowReadMax of them at most), and every arrow out, all of them ahead of the car, keeps the route around it.
+// was: the line this made at the last tick; now: this tick's, as read. Only when the game has trimmed its route, now's
+// first two points being two consecutive points of was's (or its first was's last); else the route was laid again,
+// and nothing is kept.
 inline void keepBehind(const RouteLine& was, const RouteLine& now, V3 car, RouteLine& out) {
     lineClear(out);
     out.whole = now.whole;
@@ -256,7 +486,7 @@ inline void keepBehind(const RouteLine& was, const RouteLine& now, V3 car, Route
     size_t k = n >= 2 && now.pts.size() >= 2 ? 0 : n;  // now's first point in was
     while (k < n && !goesOn(k)) ++k;
     if (k < n) {
-        const double back = project(was, car).along - kSmoothHalf * double(kSmoothStep);
+        const double back = project(was, car).along - kStepBehind;
         size_t j = k;
         while (j > 0 && k - j < size_t(kArrowReadMax) && was.at[j] > back) --j;
         for (size_t i = j; i < k; ++i) lineAdd(out, was.pts[i]);
@@ -264,9 +494,10 @@ inline void keepBehind(const RouteLine& was, const RouteLine& now, V3 car, Route
     for (const V3& p : now.pts) lineAdd(out, p);
 }
 
-// The longest piece of the game's route seen in the routes read while the plugin was made: what keepBehind keeps lies
-// within kSmoothHalf steps and one such piece behind the car, and the line the arrows lie on begins no further back
-// than that.
+// The longest piece of the game's route seen in the routes read while the plugin was made: the route the smoothing
+// needs, back to the last point kSmoothHalf steps or more behind the car, lies within that and one such piece behind
+// it, and the line the arrows lie on begins no further back than that. keepBehind keeps more, for the lane steps,
+// which the smoothing does not read.
 constexpr float kRoutePieceMost = 28.f;
 constexpr double kLineBehind = kSmoothHalf * double(kSmoothStep) + kRoutePieceMost;
 // The most points of the line the arrows lie on: from kLineBehind behind the car to the longest reach and
@@ -274,14 +505,18 @@ constexpr double kLineBehind = kSmoothHalf * double(kSmoothStep) + kRoutePieceMo
 constexpr size_t kAheadPoints = smoothPoints(kLineBehind + kArrowReachMost + kArrowReadBeyond);
 
 // The line the arrows lie on, made each tick: the route as read (now), with what keepBehind keeps of the one before (was:
-// kept at the last tick; kept: this tick's), smoothed (smoothLine) from kLineBehind behind the car, or the last
-// kLineBehind of it when the car is beyond its end, to reach and kArrowReadBeyond beyond the car or the line's first
-// point, whichever is further along.
-inline void lineAhead(const RouteLine& was, const RouteLine& now, V3 car, float reach, RouteLine& kept, RouteLine& out,
-                      std::vector<V3>& work) {
+// kept at the last tick; kept: this tick's, which stays as read, for keepBehind matches its points), its lane steps
+// eased (easeSteps, into eased), smoothed (smoothLine) from kLineBehind behind the car, or the last kLineBehind of it
+// when the car is beyond its end, to reach and kArrowReadBeyond beyond the car or the line's first point, whichever is
+// further along. Returns what easeSteps found, measured along kept.
+inline Eased lineAhead(const RouteLine& was, const RouteLine& now, V3 car, float reach, RouteLine& kept,
+                       RouteLine& eased, RouteLine& out, std::vector<V3>& work) {
     keepBehind(was, now, car, kept);
-    const double me = kept.pts.size() >= 2 ? project(kept, car).along : 0.0;
-    smoothLine(kept, out, work, std::min(me, lineLength(kept)) - kLineBehind, std::max(me, 0.0) + reach + kArrowReadBeyond);
+    const Eased e = easeSteps(kept, kept.pts.size() >= 2 ? project(kept, car).along : 0.0, eased);
+    const double me = eased.pts.size() >= 2 ? project(eased, car).along : 0.0;
+    smoothLine(eased, out, work, std::min(me, lineLength(eased)) - kLineBehind,
+               std::max(me, 0.0) + reach + kArrowReadBeyond);
+    return e;
 }
 
 // ---- Nudge Me Over ------------------------------------------------------------------------------------------------------
@@ -314,6 +549,7 @@ constexpr double kNudgeSpeedTau = 0.5;         // seconds: the car's speed is sm
 constexpr double kNudgeTickSpeedMost = 100.0;  // metres a second: a tick's speed counts as this much at most
 constexpr float kJumpLeast = 2.5f, kJumpMost = 5.5f;  // the game's route moving sideways at the car by this much in one
                                                       // tick has jumped to another lane
+static_assert(kStepSideLeast == kJumpLeast && kStepSideMost == kJumpMost, "a lane step is a lane as a jump is");
 
 // What the nudge watch keeps from one tick to the next. A new one (when < 0) knows nothing yet.
 struct NudgeWatch {
@@ -517,6 +753,21 @@ struct PlacedArrow {
     LinePoint aimed{};     // the place its slide was last aimed at (Props::aim)
 };
 
+// The point `left` metres to the left of p (negative: to the right), square to its direction, at its height and
+// pointing as it does.
+inline LinePoint besideLine(const LinePoint& p, double left) {
+    return {{float(p.pos.x - left * p.dir.y), float(p.pos.y + left * p.dir.x), p.pos.z}, p.dir};
+}
+
+// How far to the left of the line (negative: to the right) the line's last arrow waits off its place, as holdArrows
+// left it in this tick: it does not slide, it is off since some time (offSince; never one nearest one of the line's
+// ends, nor one that has started), and it lies more than kSlideFrom to one side. 0: it does not wait so. along:
+// its place along the line (as project gives it), whether it waits or not.
+inline double waitsBeside(const PlacedArrow& last, const RouteLine& line, double* along) {
+    const double left = sideOf(line, last.pos, along, nullptr);
+    return !last.sliding && last.offSince >= 0 && std::fabs(left) > kSlideFrom ? left : 0.0;
+}
+
 // What the arrows keep from one tick to the next.
 struct ArrowRun {
     std::vector<PlacedArrow> arrows;   // on the route, in route order, nearest first
@@ -550,6 +801,12 @@ struct ArrowTick {
     int gaveUp;                   // arrows given up this tick: they fade out over kCrossFade, then go
     bool noRoute;                 // fewer than two route points
     bool starved;                 // a place went unfilled: the props object could not lay an arrow there
+    int beside;                   // arrows of `placed` laid beside the line, in line with its last arrow, which waits
+                                  // off its place,
+    double besideLeft;            // ...and how far to the left of the line (negative: to the right); 0 with none
+    bool stacked;                 // the line passes over or under the car: its place is taken on its own level
+    bool otherLevel;              // the first far arrow's place lies on another level of the line (Held),
+    double levelBy;               // ...this much above the arrow (negative: below)
 };
 
 // The props object carries out what is decided: hide(handle) takes an arrow off the road and frees its handle,
@@ -690,6 +947,8 @@ struct Held {
     int off;                // arrows further than kSlideFrom from their place, waiting or sliding,
     double offFrom, offTo;  // ...how far ahead of the car the nearest and the farthest of them lie,
     double offMost;         // ...and the furthest one of them is from its place
+    bool otherLevel;        // the first far arrow's place lies on another level of the line,
+    double levelBy;         // ...this much above the arrow (negative: below)
 };
 
 // The arrows held against a line, in their order along it, me being the car's place along it: an arrow lies its
@@ -709,11 +968,14 @@ struct Held {
 // than kAimAgain from where it was aimed is aimed again; refused, it slides on towards where it was aimed, and tries
 // again in the next tick. One whose place is too far, or where the line points another way, is far, whether it waits
 // or slides: it and every arrow after it are the far tail, untouched, and go once the line has been elsewhere for
-// kRouteSettle (farSince), so that a route the game recalculates for a moment changes nothing. One that would land on
+// kRouteSettle (farSince), so that a route the game recalculates for a moment changes nothing. So is one between the
+// line's ends when the line has no point on its level (project): it is never moved to a storey above or below, nor
+// kept there as on its place (otherLevel and levelBy say where that place lies). One that would land on
 // the arrow before it, or whose chevron the props object cannot move, is given up at once as it starts or slides,
 // rather than left where the route was. One nearest one of the line's ends is never moved there (the end segments
 // extended are not the road): atEnd(LineSpot) says what becomes of it. A kept, waiting or sliding arrow is copied down
-// to `kept`; the first far one ends the judging.
+// to `kept`; the first far one ends the judging. Arrows laid at the far end while the line's last arrow waits off its
+// place are laid in line with it, and wait as it does (stepArrows), so that the domino takes them across in their turn.
 // tight: the stretch ahead of the car, along the line, whose arrows are held closely (0: none), where the line moves all
 // the time rather than in a jump (Nudge Me Over's). An arrow there, and more than kSlideTidyFrom along the line (nearer
 // its first point the smoothed line itself moves), is near: it is off once it lies further than kSlideNear from its
@@ -725,7 +987,7 @@ template <class Props, class EndRule>
 Held holdArrows(ArrowRun& run, const RouteLine& line, double me, const SlideRule& rule, double tight, float spacing, double dt,
                 double now, EndRule atEnd, Props& props) {
     constexpr double kNone = std::numeric_limits<double>::infinity();
-    Held h{0, 0, kNone, -kNone, 0.0};
+    Held h{0, 0, kNone, -kNone, 0.0, false, 0.0};
     std::vector<PlacedArrow>& arrows = run.arrows;
     const bool domino = rule.speed > 0;
     const bool tidying = domino && run.domino < kNone;  // a domino runs since an earlier tick
@@ -737,6 +999,11 @@ Held holdArrows(ArrowRun& run, const RouteLine& line, double me, const SlideRule
     for (; i < arrows.size(); ++i) {
         PlacedArrow& a = arrows[i];
         const LineSpot s = project(line, a.pos);
+        if (!s.level && !s.first && !s.last) {  // its place lies on another level: far
+            h.otherLevel = true;
+            h.levelBy = double(pointAlong(line, s.along).pos.z) - a.pos.z;
+            break;
+        }
         if (s.first || s.last) {
             const AtEnd end = atEnd(s);
             if (end == AtEnd::Far) break;
@@ -871,22 +1138,39 @@ ArrowTick stepArrows(ArrowRun& run, const RouteLine& line, const SlideRule& rule
     r.offFrom = h.offFrom;
     r.offTo = h.offTo;
     r.offMost = h.offMost;
+    r.stacked = me.stacked;
+    r.otherLevel = h.otherLevel;
+    r.levelBy = h.levelBy;
     // Placing, while no far tail waits in the way: beyond the farthest arrow, or from kArrowFirst ahead of the car's
     // origin when there is none, up to the reach or the line's end; never before the line's first point, nor where the
     // far rule would take the arrow again at once.
     if (run.farSince < 0) {
-        double at = arrows.empty() ? me.along + kArrowFirst : project(line, arrows.back().pos).along + spacing;
+        // The line's last arrow waits beside the line (a lane change: the domino has not come to it, or the rule's wait
+        // is not over): a new one is laid in line with it, as far to that side of its own place, and waits as it does,
+        // off since the same time, so that it is due when that one is and the domino takes it across in its turn. So
+        // no arrow appears on the new route beside the end of a line that still lies where the route was.
+        double lastAlong = 0;
+        const double left = arrows.empty() ? 0.0 : waitsBeside(arrows.back(), line, &lastAlong);
+        const double since = arrows.empty() ? -1.0 : arrows.back().offSince;
+        double at = arrows.empty() ? me.along + kArrowFirst : lastAlong + spacing;
         at = std::max(at, 0.0);
         const double end = std::min(me.along + reach, lineLength(line));
         for (; r.placed < kArrowPlaceMax && at <= end; at += spacing) {
             const LinePoint p = pointAlong(line, at);
             if (flatDist(p.pos, car) > kArrowFar) break;
+            const LinePoint to = left != 0 ? besideLine(p, left) : p;
             int prop = -1;
-            if (!props.place(p, &prop)) {
+            if (!props.place(to, &prop)) {
                 r.starved = true;
                 break;
             }
-            arrows.push_back({p.pos, p.dir, prop, kFadeSteps, false, 0.0, 0.0});
+            arrows.push_back({to.pos, to.dir, prop, kFadeSteps, false, 0.0, 0.0});
+            if (left != 0) {
+                arrows.back().offSince = since;
+                arrows.back().offAt = p.pos;
+                ++r.beside;
+                r.besideLeft = left;
+            }
             ++r.placed;
         }
     }
@@ -1008,16 +1292,20 @@ void walkRoute(const std::vector<V3>& route, F f) {
 // was: the stretch the last look found, which the hints lie on (not out): a point within kNearOut that lies on it
 // (within kArrowOffRoute) counts kNearKeep nearer than it is, so that two parts of the route about as near as each other
 // do not take turns, each turn giving every hint up. start: where on the route its first point lies (the route's path
-// length there, as lineAdd gives it), so that it can be smoothed as part of the route (smoothLine).
+// length there, as lineAdd gives it), so that it can be smoothed as part of the route (smoothLine). A point more than
+// kLevelSame above or below the car is not near it, however near it lies flat: so no stretch is found on a storey
+// above or below, and a stretch ends where the route climbs out of the car's level. On a grade steeper than about 3 %
+// a stretch is shorter than kNearOut each way for it; accepted.
 inline bool nearStretch(const std::vector<V3>& route, V3 car, double from, RouteLine& out, double* along = nullptr,
                         const RouteLine* was = nullptr, double* start = nullptr) {
     lineClear(out);
     auto kept = [&](V3 p) { return was && was->pts.size() >= 2 && project(*was, p).off <= kArrowOffRoute; };
+    auto level = [&](V3 p) { return std::fabs(double(p.z) - car.z) <= kLevelSame; };  // on the car's level
     int best = -1;
     double bestKey = std::numeric_limits<double>::infinity(), bestOff = bestKey, bestAt = 0;
     walkRoute(route, [&](V3 p, double at, int k) {
         const double off = flatDist(p, car);
-        if (!(at > from) || off - kNearKeep >= bestKey) return true;  // not nearer, even counted as kept
+        if (!(at > from) || !level(p) || off - kNearKeep >= bestKey) return true;  // not nearer, even counted as kept
         const double key = off <= kNearOut && kept(p) ? off - kNearKeep : off;
         if (key < bestKey) {
             best = k;
@@ -1029,7 +1317,7 @@ inline bool nearStretch(const std::vector<V3>& route, V3 car, double from, Route
     });
     if (best < 0 || bestOff > kNearOut) return false;
     // The neighbours that could belong to it: the unbroken runs of them just before it and just after it.
-    auto inside = [&](V3 p, double at) { return at > from && flatDist(p, car) <= kNearOut; };
+    auto inside = [&](V3 p, double at) { return at > from && flatDist(p, car) <= kNearOut && level(p); };
     int before = 0, after = 0;
     walkRoute(route, [&](V3 p, double at, int k) {
         if (k < best) {
@@ -1088,13 +1376,13 @@ inline int nearStep(double dist) {
 // kNearOut of the car wherever the road runs straight, and hints there would only carry the arrows on, dimmer.
 inline double nearFrom(double me, float reach) { return me + std::max(double(reach), double(kNearOut)); }
 
-// Whether p lies beside the line ahead where the arrows are: within kNearClear of it, between aheadFrom (the car's place
-// along it) and aheadTo (where the arrows end), not off one of its ends. The line goes on behind the car (keepBehind keeps
-// the route there for the smoothing), and no arrow lies there.
+// Whether p lies beside the line ahead where the arrows are: within kNearClear of it, on its level, between aheadFrom
+// (the car's place along it) and aheadTo (where the arrows end), not off one of its ends. The line goes on behind the
+// car (keepBehind keeps the route there for the smoothing), and no arrow lies there.
 inline bool besideAhead(const RouteLine& ahead, double aheadFrom, double aheadTo, V3 p) {
     if (ahead.pts.size() < 2) return false;
     const LineSpot s = project(ahead, p);
-    return !s.first && !s.last && s.along >= aheadFrom && s.along <= aheadTo && s.off <= kNearClear;
+    return s.level && !s.first && !s.last && s.along >= aheadFrom && s.along <= aheadTo && s.off <= kNearClear;
 }
 
 struct NearTick {
@@ -1210,9 +1498,9 @@ inline Ground groundFrom(float z, V3 normal, V3 dir) {
     return {z, float(-(nx * dir.x + ny * dir.y) / normal.z), float(-(nx * dir.y - ny * dir.x) / normal.z)};
 }
 
-// The ground for an arrow where the probe found no road: level, kNoGroundLift over the route's height there. A chevron
-// that far up cannot be told from one on the road at the distance where the road is not there yet, and one in the road
-// cannot be seen.
+// The ground for an arrow where the probe found no road, and none under its run's arrows either (groundBorrowed):
+// level, kNoGroundLift over the route's height there. A chevron that far up cannot be told from one on the road at the
+// distance where the road is not there yet, and one in the road cannot be seen.
 inline Ground groundLifted(float routeZ) { return {routeZ + kNoGroundLift, 0.f, 0.f}; }
 
 // The ground share of the way from a to b, in its height and in both slopes; b itself from share 1 on.
@@ -1220,6 +1508,69 @@ inline Ground groundToward(Ground a, Ground b, double share) {
     if (share >= 1.0) return b;
     auto mix = [share](float from, float to) { return float(from + share * (double(to) - from)); };
     return {mix(a.z, b.z), mix(a.along, b.along), mix(a.across, b.across)};
+}
+
+// An arrow laid where the probe found no road takes its ground from the arrows of its run under which the probe found
+// it, until the probe finds its own: the road's height less the route's differs less between neighbours than along the
+// whole road, and the road's slope under one arrow is near that under the next.
+constexpr float kBorrowLift = 0.02f;   // a borrowed ground lies this far over what the neighbours say
+constexpr float kBorrowAgain = 0.01f;  // a chevron on a borrowed ground is laid anew only when what it would borrow now
+                                       // differs by more than this from what it lies on, in metres of height or in
+                                       // either slope
+
+// An arrow of a run as borrowing needs it: its place and direction, the ground it lies on less the route's height there
+// (a chevron record's `lies`), and whether a probe found that ground.
+struct GroundAt {
+    V3 pos, dir;
+    Ground lies;
+    bool found;
+};
+
+// g, the slopes of a plane as an arrow pointing along `from` has them, as one pointing along `to` has them (both flat,
+// unit length); z as it is. The plane's gradient on the map is along * from + across * right(from), right(d) being
+// (d.y, -d.x) as in groundFrom; the slopes for `to` are its dot products with `to` and with right(to).
+inline Ground groundTurned(Ground g, V3 from, V3 to) {
+    const double gx = double(g.along) * from.x + double(g.across) * from.y;
+    const double gy = double(g.along) * from.y - double(g.across) * from.x;
+    return {g.z, float(gx * to.x + gy * to.y), float(gx * to.y - gy * to.x)};
+}
+
+// The ground, less the route's height, for an arrow at p pointing along dir under which no road was found, borrowed
+// from the n arrows of its run in `run` under which it was (`found`; any other is skipped, the arrow itself among them
+// if it is in the list). Of those, the two nearest p by flat distance, d1 <= d2: each one's ground turned to dir
+// (groundTurned), and the two mixed in height and in both slopes, the nearer weighing d2 / (d1 + d2) and the other d1 /
+// (d1 + d2) (the nearer alone when both lie at p); one alone: its ground turned to dir; either way kBorrowLift higher.
+// None: level and kNoGroundLift over the route, as groundLifted lays it. The list's order matters only between entries
+// that lie equally far from p (a hint may join its list at either end). Allocates nothing.
+inline Ground groundBorrowed(V3 p, V3 dir, const GroundAt* run, size_t n) {
+    const GroundAt* nearest[2] = {nullptr, nullptr};
+    double d[2] = {0, 0};
+    for (size_t i = 0; i < n; ++i) {
+        if (!run[i].found) continue;
+        const double di = flatDist(p, run[i].pos);
+        if (!nearest[0] || di < d[0]) {
+            nearest[1] = nearest[0];
+            d[1] = d[0];
+            nearest[0] = &run[i];
+            d[0] = di;
+        } else if (!nearest[1] || di < d[1]) {
+            nearest[1] = &run[i];
+            d[1] = di;
+        }
+    }
+    if (!nearest[0]) return {kNoGroundLift, 0.f, 0.f};
+    Ground g = groundTurned(nearest[0]->lies, nearest[0]->dir, dir);
+    if (nearest[1]) {
+        const double sum = d[0] + d[1];
+        g = groundToward(g, groundTurned(nearest[1]->lies, nearest[1]->dir, dir), sum > 0 ? d[0] / sum : 0.0);
+    }
+    g.z += kBorrowLift;
+    return g;
+}
+
+// Whether a differs from b by more than `by` in its height or in either slope.
+inline bool groundDiffers(Ground a, Ground b, float by) {
+    return std::fabs(a.z - b.z) > by || std::fabs(a.along - b.along) > by || std::fabs(a.across - b.across) > by;
 }
 
 // The game's race chevron, as the route arrows show it. Handed no rotation of its own, it points along the request's x
@@ -1347,6 +1698,80 @@ inline void waveStep(Wave& w, bool matching, V3 car, double now, double spacing)
     }
     w.when = now;
     w.at = car;
+}
+
+// ---- game memory: the regions found readable ------------------------------------------------------------------------
+// The plugin asks the system once whether a region of the game's memory can be read, and keeps the answer: a read that
+// lies inside a kept region asks nothing. A kept region is trusted until the plugin has reason to doubt it (a fault,
+// the stop after faults, the unload, a fresh start), when all are dropped. The question is handed in (regionCover's
+// ask), so none of this needs Windows. Regions that touch or overlap are kept as one: both were found readable, and
+// which protection each had does not matter to a read.
+constexpr int kRegionsKept = 32;     // regions found readable that are kept; with none free, the oldest goes
+constexpr int kRegionWalkMost = 4;   // regions asked for in one read at most, each at the end of the one before
+// A region's used is the Regions' clock when it was last kept or held a read: the one used longest ago goes first.
+struct Region { uintptr_t lo = 0, hi = 0; uint64_t used = 0; };   // [lo, hi); lo == hi: free
+struct Regions { Region at[kRegionsKept]; uint64_t clock = 0; };
+
+// None kept.
+inline void regionsDrop(Regions& r) { r = Regions{}; }
+
+// How many are kept.
+inline int regionsHeld(const Regions& r) {
+    return int(std::count_if(std::begin(r.at), std::end(r.at), [](const Region& e) { return e.lo < e.hi; }));
+}
+
+// [addr, addr + n) lies inside one kept region, which is marked used. The test has no sum that can wrap: a read of
+// nothing at an address inside a region is held, and one at its end is not.
+inline bool regionHolds(Regions& r, uintptr_t addr, size_t n) {
+    for (Region& e : r.at)
+        if (e.lo <= addr && addr < e.hi && n <= e.hi - addr) {
+            e.used = ++r.clock;
+            return true;
+        }
+    return false;
+}
+
+// Keeps [lo, hi) (nothing for lo >= hi). It takes in every kept region that overlaps or touches it, growing to their
+// smallest and largest bound, until none more is taken in: a region grown so may reach one it did not reach before.
+// It goes into a free entry, or with none free into the one used longest ago.
+inline void regionKeep(Regions& r, uintptr_t lo, uintptr_t hi) {
+    if (lo >= hi) return;
+    for (bool grew = true; grew;) {
+        grew = false;
+        for (Region& e : r.at)
+            if (e.lo < e.hi && e.lo <= hi && lo <= e.hi) {
+                lo = std::min(lo, e.lo);
+                hi = std::max(hi, e.hi);
+                e = Region{};
+                grew = true;
+            }
+    }
+    Region* to = &r.at[0];
+    for (Region& e : r.at) {
+        if (e.lo == e.hi) {
+            to = &e;
+            break;
+        }
+        if (e.used < to->used) to = &e;
+    }
+    *to = Region{lo, hi, ++r.clock};
+}
+
+// A read of [addr, addr + n) that no kept region holds: the regions from addr on are asked for and kept, each at the
+// end of the one before, kRegionWalkMost at most, until a kept region holds the read (true). ask(at, &lo, &hi) returns
+// whether the region holding `at` is readable and gives its bounds. A region that cannot be read, an answer that does
+// not hold `at` (which is not kept) or running out ends it with false; the regions kept on the way stay kept. So a read
+// across two readable regions passes, and asks nothing the next time, as they are one kept region by then.
+template <class Ask> bool regionCover(Regions& r, uintptr_t addr, size_t n, Ask&& ask) {
+    uintptr_t at = addr;
+    for (int k = 0; k < kRegionWalkMost; ++k) {
+        uintptr_t lo = 0, hi = 0;
+        if (!ask(at, &lo, &hi) || lo > at || hi <= at) return false;
+        regionKeep(r, lo, hi);
+        if (regionHolds(r, addr, n)) return true;
+        at = hi;
+    }
+    return false;
 }
 
 }  // namespace probe

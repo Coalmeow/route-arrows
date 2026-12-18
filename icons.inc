@@ -1,5 +1,5 @@
 // The game's own icons: the race's chevrons, which the route arrows lay on the road. Not a header: route_probe.cpp
-// includes this text inside its namespace, and it uses that file's plog, readMem, readVal and g_base.
+// includes this text inside its namespace, and it uses that file's plog, pageQuery, readMem, readVal and g_base.
 //
 // What the reads of the game's code and of the running game on 2026-12-14 found, and 0.5.0's Chevron Test confirmed. A
 // race does not place chevron props: it asks a small icon system inside the game's image for them. The system has 128
@@ -211,7 +211,7 @@ bool checkIconSlots() {
     const uintptr_t lo = g_base + kIconSlotsRva, hi = lo + kIconSlots * kIconSlot;
     for (uintptr_t at = lo; at < hi;) {
         MEMORY_BASIC_INFORMATION mbi = {};
-        if (VirtualQuery(reinterpret_cast<LPCVOID>(at), &mbi, sizeof mbi) != sizeof mbi) {
+        if (!pageQuery(at, &mbi)) {
             plog("route arrows: the game's icon slots could not be queried at 0x%llX: the arrows fade out and are laid again where they would slide",
                  (unsigned long long)at);
             return false;
@@ -330,10 +330,10 @@ const char* kindSpots(uint32_t kind, std::vector<uintptr_t>* names, std::vector<
 }
 
 // One dword of the game's data, written only where a page query finds it committed and read-write with no guard page
-// (readMem's kept region says only that it can be read), as one aligned store, which the game reads whole.
+// (the regions readMem keeps say only that they can be read), as one aligned store, which the game reads whole.
 bool writeGameDword(uintptr_t addr, uint32_t value) {
     MEMORY_BASIC_INFORMATION mbi = {};
-    if (!addr || (addr & 3) || VirtualQuery(reinterpret_cast<LPCVOID>(addr), &mbi, sizeof mbi) != sizeof mbi) return false;
+    if (!addr || (addr & 3) || !pageQuery(addr, &mbi)) return false;
     const uintptr_t lo = reinterpret_cast<uintptr_t>(mbi.BaseAddress), hi = lo + mbi.RegionSize;
     if (mbi.State != MEM_COMMIT || mbi.Protect != PAGE_READWRITE || addr < lo || addr + sizeof value > hi) return false;
     *reinterpret_cast<volatile uint32_t*>(addr) = value;

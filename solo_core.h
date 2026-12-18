@@ -105,7 +105,7 @@ inline const Row kRows[kRowCount] = {
      "The wave the arrows pulse in: Off, Matches Your Speed or Constant."},
     {"Distance", kNumber, kSecWhere, positionsIn(probe::kArrowReachLeast, probe::kArrowReachMost, kReachStep),
      positionOf(Settings{}.reach, probe::kArrowReachLeast, kReachStep), probe::kArrowReachLeast, kReachStep, 0, " m",
-     "How far ahead the arrows reach, in metres: 50 to 500 in steps of 10."},
+     "How far ahead the arrows reach, in metres: 50 to 600 in steps of 10."},
     {"Spacing", kNumber, kSecWhere, positionsIn(probe::kArrowSpacingLeast, probe::kArrowSpacingMost, kSpacingStep),
      positionOf(Settings{}.spacing, probe::kArrowSpacingLeast, kSpacingStep), probe::kArrowSpacingLeast, kSpacingStep,
      0, " m", "The gap between two arrows, in metres: 3 to 10."},
