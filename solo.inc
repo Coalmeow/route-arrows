@@ -333,6 +333,7 @@ void applyRow(int kind, int row, int pos) {
     switch (row) {
     case solo::kRowArrows: onArrowsRow(kind, pos != 0); break;
     case solo::kRowColour: onColour(kind, pos); break;
+    case solo::kRowOpacity: onOpacity(kind, int(value)); break;
     case solo::kRowSize: onSize(kind, float(value)); break;
     case solo::kRowTilt: onTilt(kind, int(value)); break;
     case solo::kRowPulse: onPulse(kind, pos); break;
@@ -353,6 +354,7 @@ bool rowHolds(int kind, int row, int pos) {
     switch (row) {
     case solo::kRowArrows: return s.arrows == (pos != 0);
     case solo::kRowColour: return s.colour == pos;
+    case solo::kRowOpacity: return s.opacity == int(value);
     case solo::kRowSize: return s.size == float(value);
     case solo::kRowTilt: return s.tilt == int(value);
     case solo::kRowPulse: return s.pulse == pos;

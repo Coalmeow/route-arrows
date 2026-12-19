@@ -3654,7 +3654,7 @@ static bool asciiText(const std::string& s) {
 
 // The kinds of route: three, in their order, with their tabs' (and sections') names and their routes' (the State
 // text's), each section's header its name in brackets, the tabs' names different without regard to case; the four tabs'
-// names, About last. The rows: the eleven of every arrow tab in its order (written out here), with their sections and
+// names, About last. The rows: the twelve of every arrow tab in its order (written out here), with their sections and
 // kinds; labels that differ from each other and from Menu Key and Kerosene Notice Shown without regard to case, with no
 // '='; the labels of an earlier build's rows name no setting; each number's range, step and count from the constants of
 // probe_core.h, and its default Settings'; the lists' choices and defaults; the switches'; the texts as the ini holds
@@ -3676,14 +3676,15 @@ static void checkSoloRows() {
     CHECK(!std::strcmp(tabName(kTabAbout), "About") && !std::strcmp(tabName(-1), "") &&
           !std::strcmp(tabName(kTabs), ""));
 
-    const char* const page[] = {"Show Arrows", "Colour", "Size", "Tilt", "Pulse", "Distance", "Spacing", "Lane Changes",
-                                "Nearby Route Hints", "Only In A Vehicle", "Fade When Stopped"};
-    const Section sections[] = {kSecTop,   kSecLook,  kSecLook,  kSecLook, kSecLook, kSecWhere,
-                                kSecWhere, kSecWhere, kSecWhere, kSecWhen, kSecWhen};
-    const RowKind kinds[] = {kSwitch, kList,  kNumber, kNumber, kList,  kNumber,
-                             kNumber, kList,  kSwitch, kSwitch, kSwitch};
-    CHECK(kRowCount == 11 && sizeof page / sizeof page[0] == 11 && sizeof sections / sizeof sections[0] == 11 &&
-          sizeof kinds / sizeof kinds[0] == 11);
+    const char* const page[] = {"Show Arrows", "Colour", "Opacity", "Size", "Tilt", "Pulse",
+                                "Distance",    "Spacing", "Lane Changes", "Nearby Route Hints", "Only In A Vehicle",
+                                "Fade When Stopped"};
+    const Section sections[] = {kSecTop,   kSecLook,  kSecLook,  kSecLook, kSecLook, kSecLook,
+                                kSecWhere, kSecWhere, kSecWhere, kSecWhere, kSecWhen, kSecWhen};
+    const RowKind kinds[] = {kSwitch, kList, kNumber, kNumber, kNumber, kList,
+                             kNumber, kNumber, kList, kSwitch, kSwitch, kSwitch};
+    CHECK(kRowCount == 12 && sizeof page / sizeof page[0] == 12 && sizeof sections / sizeof sections[0] == 12 &&
+          sizeof kinds / sizeof kinds[0] == 12);
     for (int r = 0; r < kRowCount; ++r) {
         const Row& row = kRows[r];
         CHECK(!std::strcmp(row.label, page[r]) && row.section == sections[r] && row.kind == kinds[r]);
@@ -3701,6 +3702,7 @@ static void checkSoloRows() {
     const Settings d{};
     struct NumberRow { int row; double least, most, step; int count; double def; };
     const NumberRow numbers[] = {
+        {kRowOpacity, kOpacityLeast, kOpacityMost, kOpacityStep, 10, double(d.opacity)},
         {kRowSize, probe::kChevronSizeLeast, probe::kChevronSizeMost, kSizeStep, 9, d.size},
         {kRowTilt, 0, probe::kChevronTiltMost, kTiltStep, 17, double(d.tilt)},
         {kRowDistance, probe::kArrowReachLeast, probe::kArrowReachMost, kReachStep, 56, double(d.reach)},
@@ -3740,6 +3742,8 @@ static void checkSoloRows() {
 
     // Texts as the ini holds them and as the menu shows them, at the defaults and the ends; a position out of range is
     // brought into it, and a row that is none gives nothing.
+    CHECK(valueOf(kRowOpacity, kRows[kRowOpacity].def) == "100" && shownOf(kRowOpacity, kRows[kRowOpacity].def) == "100%");
+    CHECK(valueOf(kRowOpacity, 0) == "10" && shownOf(kRowOpacity, 0) == "10%" && shownOf(kRowOpacity, 9) == "100%");
     CHECK(valueOf(kRowSize, kRows[kRowSize].def) == "2.0" && shownOf(kRowSize, kRows[kRowSize].def) == "2.0");
     CHECK(valueOf(kRowTilt, kRows[kRowTilt].def) == "0" && shownOf(kRowTilt, kRows[kRowTilt].def) == "0\xC2\xB0");
     CHECK(valueOf(kRowDistance, kRows[kRowDistance].def) == "200" && shownOf(kRowDistance, kRows[kRowDistance].def) == "200 m");
@@ -3783,6 +3787,9 @@ static void checkSoloRows() {
           valueOf(kRowColour, rowDefault(kRouteRace, kRowColour)) == "Race pink");
     CHECK(rowDefault(-1, kRowSize) == 0 && rowDefault(kRouteKinds, kRowColour) == 0);
     CHECK(rowDefault(kRouteMission, -1) == 0 && rowDefault(kRouteMission, kRowCount) == 0);
+    CHECK(opacityShare(-5) == 0.f && opacityShare(0) == 0.f && opacityShare(100) == 1.f && opacityShare(150) == 1.f);
+    for (int p = kOpacityLeast; p <= kOpacityMost; p += kOpacityStep)
+        CHECK(std::fabs(opacityShare(p) - float(p) / 100.f) < 1e-7f);
 }
 
 // The values: every text the ini holds reads back as its position, exactly, in any case; a switch's words; what a list
@@ -3815,7 +3822,7 @@ static void checkSoloValues() {
     CHECK(reads(kRowColour, "race PINK", probe::kIconPresetGame, true) && reads(kRowPulse, "matches your speed", kPulseMatch, true));
     CHECK(reads(kRowLane, "CALM", kLaneCalm, true) && reads(kRowPulse, "off", kPulseOff, true));
 
-    for (int r : {kRowSize, kRowTilt, kRowDistance, kRowSpacing}) {
+    for (int r : {kRowOpacity, kRowSize, kRowTilt, kRowDistance, kRowSpacing}) {
         const Row& row = kRows[r];
         const int last = 4 * (row.count - 1);
         for (int k = -8; k <= last + 8; ++k) {
@@ -3840,7 +3847,7 @@ static void checkSoloValues() {
 
 // The menu: a new one is closed, on the Waypoint tab and the first row, and asks for no key. The tab before and after:
 // round the four tabs both ways from every tab, the selected row kept (one out of range too) and no position changed;
-// four steps either way come back, having shown every tab once. In each arrow tab: Down goes round the eleven rows
+// four steps either way come back, having shown every tab once. In each arrow tab: Down goes round the twelve rows
 // once, Up from the first is the last, and neither changes a value; each of the five keys on every row from every
 // position of that tab's kind: only that kind's position of that row can change, within its range; the step names that
 // kind and row exactly when it changed; Left, Right and Enter leave the selection; a switch flips on each; a list goes
@@ -4023,6 +4030,8 @@ static const char kIniDefaults[] =
     "\r\n"
     "; The arrows' colour: Route, White, Yellow, Orange, Red, Pink, Purple, Blue, Green or Race pink.\r\n"
     "Colour = Route\r\n"
+    "; How visible the arrows are, in percent: 10 to 100 in steps of 10.\r\n"
+    "Opacity = 100\r\n"
     "; How big each arrow is: 1.0 to 5.0 in steps of 0.5.\r\n"
     "Size = 2.0\r\n"
     "; How far the arrows lean back towards you, in degrees: 0 to 80 in steps of 5.\r\n"
@@ -4048,6 +4057,7 @@ static const char kIniDefaults[] =
     "; The same settings as under [Waypoint].\r\n"
     "Show Arrows = On\r\n"
     "Colour = Race pink\r\n"
+    "Opacity = 100\r\n"
     "Size = 2.0\r\n"
     "Tilt = 0\r\n"
     "Pulse = Matches Your Speed\r\n"
@@ -4062,6 +4072,7 @@ static const char kIniDefaults[] =
     "; The same settings as under [Waypoint].\r\n"
     "Show Arrows = On\r\n"
     "Colour = Race pink\r\n"
+    "Opacity = 100\r\n"
     "Size = 2.0\r\n"
     "Tilt = 0\r\n"
     "Pulse = Matches Your Speed\r\n"
@@ -4137,10 +4148,10 @@ template <size_t N> static std::string bytes(const char (&s)[N]) { return std::s
 // of 2,000 random settings of all three kinds, each with three keys and the notice both ways, and of every key the file
 // may name; a key that cannot be used written as F11. The empty text; what is tolerated; each kind of wrong line with
 // its note and the default (the kind's own) or the nearest value; a comment after a value; the later of two lines, and
-// of two sections; each of the 35 settings' lines broken alone; the notes' limit; Menu Key's names and what it refuses.
+// of two sections; each of the 38 settings' lines broken alone; the notes' limit; Menu Key's names and what it refuses.
 // The sections: the headers' forms and case; a line starting with '[' that is no section, with what follows it skipped;
 // a row's line before any header; Menu Key and the notice inside a section and inside a skipped part; the file an
-// earlier build wrote; found up to 35; hostile lines; and the fuzz: random bytes, the default text with bytes changed,
+// earlier build wrote; found up to 38; hostile lines; and the fuzz: random bytes, the default text with bytes changed,
 // and random lines of the file's own kinds.
 static void checkSoloIni() {
     using namespace solo;
@@ -4202,7 +4213,7 @@ static void checkSoloIni() {
         CHECK(w < sw && sw < m && m < sm && sm < r && r < sr && sr != std::string::npos);
     }
 
-    CHECK(kIniSettings == 35);
+    CHECK(kIniSettings == 38);
     auto roundTrip = [](const int pos[][kRowCount], int key, bool notice) {
         const Ini ini = parsed(formatIni(pos, key, notice));
         return samePositions(ini.pos, pos) && ini.menuKey == key && ini.noticeShown == notice &&
@@ -4281,6 +4292,8 @@ static void checkSoloIni() {
         {"Colour = Teal", "line 7: Colour = \"Teal\" makes no sense: Route is used", kRowColour, 0},
         {"Distance = 9999", "line 7: Distance = \"9999\" is not one of its values: 600 is used", kRowDistance, 55},
         {"Distance = 204", "line 7: Distance = \"204\" is not one of its values: 200 is used", kRowDistance, 15},
+        {"Opacity = 35", "line 7: Opacity = \"35\" is not one of its values: 40 is used", kRowOpacity, 3},
+        {"Opacity = lots", "line 7: Opacity = \"lots\" makes no sense: 100 is used", kRowOpacity, 9},
         {"Size = 3.0 ; bigger", "line 7: Size = \"3.0 ; bigger\" makes no sense: 2.0 is used", kRowSize, 2},
         {"Show Arrows = 200abc", "line 7: Show Arrows = \"200abc\" makes no sense: On is used", kRowArrows, 1},
         {"Menu Key = banana", "line 7: Menu Key = \"banana\" names no key that can be used: F11 is used", kRowArrows, 1},
@@ -4909,6 +4922,7 @@ static solo::Settings settingsOf(const int pos[solo::kRowCount]) {
     Settings s;
     s.arrows = pos[kRowArrows] != 0;
     s.colour = pos[kRowColour];
+    s.opacity = int(rowNumber(kRowOpacity, pos[kRowOpacity]));
     s.size = float(rowNumber(kRowSize, pos[kRowSize]));
     s.tilt = int(rowNumber(kRowTilt, pos[kRowTilt]));
     s.pulse = pos[kRowPulse];
@@ -4924,29 +4938,31 @@ static solo::Settings settingsOf(const int pos[solo::kRowCount]) {
 // A change of the kind of route followed: Settings{} is the waypoint's route's defaults, and a mission's and a race's
 // differ from it only in Colour; between equal values nothing is marked; for each single row of each kind changed to
 // each of its positions: another Size or Spacing lays the arrows again, another Tilt poses them anew, another Colour
-// sets the chevron kind, any other row marks nothing, both ways; 20,000 random pairs mark each of the three exactly
-// when its rows differ. Then whether any kind's Show Arrows is on, for all eight ways the three can be.
+// sets the chevron kind, another Opacity sets every chevron's strength anew, any other row marks nothing, both ways;
+// 20,000 random pairs mark each of the four exactly when its rows differ. Then whether any kind's Show Arrows is on,
+// for all eight ways the three can be.
 static void checkSoloMarks() {
     using namespace solo;
     int def[kRouteKinds][kRowCount];
     defaultPositions(def);
     auto sameSettings = [](const Settings& a, const Settings& b) {
-        return a.arrows == b.arrows && a.colour == b.colour && a.size == b.size && a.tilt == b.tilt &&
-               a.pulse == b.pulse && a.reach == b.reach && a.spacing == b.spacing && a.lane == b.lane &&
-               a.hints == b.hints && a.vehicleOnly == b.vehicleOnly && a.fadeStopped == b.fadeStopped;
+        return a.arrows == b.arrows && a.colour == b.colour && a.opacity == b.opacity && a.size == b.size &&
+               a.tilt == b.tilt && a.pulse == b.pulse && a.reach == b.reach && a.spacing == b.spacing &&
+               a.lane == b.lane && a.hints == b.hints && a.vehicleOnly == b.vehicleOnly &&
+               a.fadeStopped == b.fadeStopped;
     };
     Settings raceDefaults{};
     raceDefaults.colour = probe::kIconPresetGame;
     CHECK(sameSettings(settingsOf(def[kRouteWaypoint]), Settings{}));
     CHECK(sameSettings(settingsOf(def[kRouteMission]), raceDefaults) &&
           sameSettings(settingsOf(def[kRouteRace]), raceDefaults));
-    auto marks = [](const Settings& was, const Settings& now, bool lay, bool pose, bool colour) {
+    auto marks = [](const Settings& was, const Settings& now, bool lay, bool pose, bool colour, bool opacity) {
         const Marks m = marksBetween(was, now);
-        return m.layAgain == lay && m.poseAgain == pose && m.colour == colour;
+        return m.layAgain == lay && m.poseAgain == pose && m.colour == colour && m.opacity == opacity;
     };
-    for (int k = 0; k < kRouteKinds; ++k) CHECK(marks(settingsOf(def[k]), settingsOf(def[k]), false, false, false));
-    CHECK(marks(settingsOf(def[kRouteWaypoint]), settingsOf(def[kRouteMission]), false, false, true));
-    CHECK(marks(settingsOf(def[kRouteMission]), settingsOf(def[kRouteRace]), false, false, false));
+    for (int k = 0; k < kRouteKinds; ++k) CHECK(marks(settingsOf(def[k]), settingsOf(def[k]), false, false, false, false));
+    CHECK(marks(settingsOf(def[kRouteWaypoint]), settingsOf(def[kRouteMission]), false, false, true, false));
+    CHECK(marks(settingsOf(def[kRouteMission]), settingsOf(def[kRouteRace]), false, false, false, false));
     for (int k = 0; k < kRouteKinds; ++k)
         for (int r = 0; r < kRowCount; ++r)
             for (int p = 0; p < kRows[r].count; ++p) {
@@ -4955,9 +4971,9 @@ static void checkSoloMarks() {
                 pos[r] = p;
                 const bool differs = p != def[k][r];
                 const bool lay = differs && (r == kRowSize || r == kRowSpacing), pose = differs && r == kRowTilt;
-                const bool colour = differs && r == kRowColour;
-                CHECK(marks(settingsOf(def[k]), settingsOf(pos), lay, pose, colour));
-                CHECK(marks(settingsOf(pos), settingsOf(def[k]), lay, pose, colour));
+                const bool colour = differs && r == kRowColour, opacity = differs && r == kRowOpacity;
+                CHECK(marks(settingsOf(def[k]), settingsOf(pos), lay, pose, colour, opacity));
+                CHECK(marks(settingsOf(pos), settingsOf(def[k]), lay, pose, colour, opacity));
             }
     Random rnd{0x5EED0007};
     for (int i = 0; i < 20000; ++i) {
@@ -4967,7 +4983,8 @@ static void checkSoloMarks() {
             b[r] = rnd.below(2) ? a[r] : rnd.below(kRows[r].count);
         }
         const bool lay = a[kRowSize] != b[kRowSize] || a[kRowSpacing] != b[kRowSpacing];
-        CHECK(marks(settingsOf(a), settingsOf(b), lay, a[kRowTilt] != b[kRowTilt], a[kRowColour] != b[kRowColour]));
+        CHECK(marks(settingsOf(a), settingsOf(b), lay, a[kRowTilt] != b[kRowTilt], a[kRowColour] != b[kRowColour],
+                    a[kRowOpacity] != b[kRowOpacity]));
     }
 
     for (unsigned on = 0; on < 8; ++on) {

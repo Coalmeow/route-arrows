@@ -107,6 +107,7 @@ hold one kind of route's rows. Edit the file with the game closed, or press **In
 |---|---|---|
 | Show Arrows | on, off | on |
 | Colour | Route, White, Yellow, Orange, Red, Pink, Purple, Blue, Green, Race pink | Route on Waypoint, Race pink on Missions and Races |
+| Opacity | 10 to 100% in steps of 10 | 100% |
 | Size | 1 to 5 | 2 (about 1.4 m wide) |
 | Tilt | 0 to 80 degrees | 0 (flat on the road) |
 | Pulse | Off, Matches Your Speed, Constant | Matches Your Speed |
@@ -116,6 +117,10 @@ hold one kind of route's rows. Edit the file with the game closed, or press **In
 | Nearby Route Hints | on, off | on |
 | Only In A Vehicle | on, off | on |
 | Fade When Stopped | on, off | on |
+
+**Opacity.** Scales how strongly the arrows show, as a percentage of their full strength, from 10% to 100% in steps
+of 10. It scales the arrows' fades and the nearby route hints' dimness with them, so hints stay half as bright as the
+arrows.
 
 **Lane Changes.** Nudge Me Over: the first few arrows start in front of you and lead you onto the route, and the rest
 move when the game's route does. Follow The Route: they move when the game's route moves. Calm: they wait until the
@@ -179,6 +184,9 @@ checks each part of that memory once and keeps the answer. Those questions are t
 frame rate a user on Windows reported. The change was driven with no fault, but not yet on Windows, so whether it
 ends that loss is not known. The log now says how often the plugin asked and how long that took.
 
+New: the Opacity row, scaling each chevron's strength (and with it every fade) by the chosen percentage. Not yet
+tried in the game.
+
 0.9.0 was driven on the official ViceHook 0.14.0, the one in the with-ViceHook download. Everything before it was
 driven on the ViceHook build that ships with Kerosene 0.12.1.
 
@@ -197,7 +205,8 @@ lie level, a little above the route's height.
   notice a pause) and the ground's height and slope under each arrow. It also reads the game's icon slots, its table of
   icon types and its colour table.
 - It creates, pulses, fades and removes arrows through the game's own icon functions, and moves an arrow by writing its
-  position into the icon the game made for it. Those functions and the route sit at fixed addresses, which is why it
+  position into the icon the game made for it. The Opacity row scales the strength the game keeps for each icon, the
+  same value the fades set. Those functions and the route sit at fixed addresses, which is why it
   works with one build only. Before it starts it checks the game's build number, and before it calls the game's icon
   functions it checks that the bytes it expects are at their addresses.
 - It changes the colours of a spare arrow type that the game was not seen to use, and the small backward kick that

@@ -39,12 +39,18 @@ inline const char* const kLaneLabels[kLaneChoices] = {"Nudge Me Over", "Follow T
 enum PulseChoice { kPulseOff, kPulseMatch, kPulseConstant, kPulseChoices };
 inline const char* const kPulseLabels[kPulseChoices] = {"Off", "Matches Your Speed", "Constant"};
 
+// The Opacity row's steps, in percent of the arrows' full strength: the game multiplies what shows of each chevron by
+// its strength, which fades set as the step's share of full brightness and this row scales.
+constexpr int kOpacityLeast = 10, kOpacityMost = 100, kOpacityStep = 10;
+inline float opacityShare(int percent) { return float(std::min(std::max(percent, 0), 100)) / 100.f; }
+
 // One kind's values: the rows', kept between sessions in RouteArrows.ini. Each row's setter stores its value (the
 // start hands it the ini's) and marks what the tick has to do about it; nothing else writes them but resetState, at
 // the start. A default here is the row's own, the waypoint's route's where the kinds' differ (rowDefault).
 struct Settings {
     bool arrows = true;                       // Show Arrows
     int colour = 0;                           // Colour: an index into probe::kIconPresets, Route first
+    int opacity = kOpacityMost;               // Opacity: percent of full strength
     float size = probe::kChevronSizeDefault;  // Size
     int tilt = 0;                             // Tilt: degrees the arrows lean back, tip up
     int pulse = kPulseMatch;                  // Pulse: a PulseChoice
@@ -65,8 +71,8 @@ constexpr int kReachStep = 10, kSpacingStep = 1, kTiltStep = 5;
 // value. Stepping, clamping and wrapping are then exact, a value can never lie between two steps, and the menu, the
 // ini and the setters all speak of the same thing. Every range, step, choice and default in the table comes from the
 // arrows' own constants (probe_core.h), the steps above and Settings, never typed again.
-enum RowId { kRowArrows, kRowColour, kRowSize, kRowTilt, kRowPulse, kRowDistance, kRowSpacing, kRowLane, kRowHints,
-             kRowVehicleOnly, kRowFadeStopped, kRowCount };
+enum RowId { kRowArrows, kRowColour, kRowOpacity, kRowSize, kRowTilt, kRowPulse, kRowDistance, kRowSpacing, kRowLane,
+             kRowHints, kRowVehicleOnly, kRowFadeStopped, kRowCount };
 enum RowKind { kSwitch, kList, kNumber };
 enum Section { kSecTop, kSecLook, kSecWhere, kSecWhen };
 struct Row {
@@ -77,7 +83,7 @@ struct Row {
     int def;             // the default's position, every kind's but where rowDefault says otherwise
     double lo, step;     // a number's value at position 0, and from one position to the next
     int decimals;        // a number's decimals as shown and written
-    const char* unit;    // what the menu shows after a number: "", " m", the degree sign
+    const char* unit;    // what the menu shows after a number: "", " m", the degree sign, "%"
     const char* note;    // the ini's comment for it
 };
 
@@ -95,6 +101,9 @@ inline const Row kRows[kRowCount] = {
      "Lays arrows on the road along this kind of route. On or Off."},
     {"Colour", kList, kSecLook, probe::kIconPresetCount, Settings{}.colour, 0, 1, 0, "",
      "The arrows' colour: Route, White, Yellow, Orange, Red, Pink, Purple, Blue, Green or Race pink."},
+    {"Opacity", kNumber, kSecLook, positionsIn(kOpacityLeast, kOpacityMost, kOpacityStep),
+     positionOf(Settings{}.opacity, kOpacityLeast, kOpacityStep), kOpacityLeast, kOpacityStep, 0, "%",
+     "How visible the arrows are, in percent: 10 to 100 in steps of 10."},
     {"Size", kNumber, kSecLook, positionsIn(probe::kChevronSizeLeast, probe::kChevronSizeMost, kSizeStep),
      positionOf(Settings{}.size, probe::kChevronSizeLeast, kSizeStep), probe::kChevronSizeLeast, kSizeStep, 1, "",
      "How big each arrow is: 1.0 to 5.0 in steps of 0.5."},
@@ -253,14 +262,16 @@ inline void defaultPositions(int pos[kRouteKinds][kRowCount]) {
 // ---- the values in effect -------------------------------------------------------------------------------------------
 // The arrows use the values of the kind of route they follow. When that kind changes, the new kind's values take over,
 // and each row that differs has the effect the player's own change of it would have: another size or spacing lays the
-// arrows again, another tilt poses them anew, another colour sets the chevron kind; the other rows are read from the
-// next tick on. Marks: what such a change has to mark for the tick.
-struct Marks { bool layAgain = false, poseAgain = false, colour = false; };
+// arrows again, another tilt poses them anew, another colour sets the chevron kind, another opacity sets every
+// chevron's strength anew; the other rows are read from the next tick on. Marks: what such a change has to mark for
+// the tick.
+struct Marks { bool layAgain = false, poseAgain = false, colour = false, opacity = false; };
 inline Marks marksBetween(const Settings& was, const Settings& now) {
     Marks m;
     m.layAgain = was.size != now.size || was.spacing != now.spacing;
     m.poseAgain = was.tilt != now.tilt;
     m.colour = was.colour != now.colour;
+    m.opacity = was.opacity != now.opacity;
     return m;
 }
 

@@ -102,6 +102,7 @@ int reachNow() { return probe::arrowReach(inEffect().reach, inEffect().spacing);
 bool g_colourDirty = false;             // the colour in effect changed while the arrows are on: for the tick
 bool g_layAgain = false;                // the spacing or size in effect changed while the arrows are on: for the tick
 bool g_poseAgain = false;               // the tilt in effect changed while the arrows are on: for the tick
+bool g_opacityDirty = false;            // the opacity in effect changed while the arrows are on: for the tick
 bool g_rowsTouched = false;             // a row's setter ran: the tick starts the watch for standing still anew
 const char* g_arrowsRefused = nullptr;  // why they could not start: tried again when a Show Arrows row is switched
 
@@ -585,6 +586,11 @@ bool moveChevron(Chevron& c, probe::V3 p, probe::V3 dir, probe::Ground ground) {
     return true;
 }
 
+// The strength a chevron showing `step` has with the opacity in effect: the fade step's share times the Opacity row's
+// share. The game multiplies what shows of the chevron by it every frame, so the opacity scales every fade and hint
+// alike, and the hints stay dimmer than the arrows.
+float chevronStrength(int step, int opacity) { return probe::fadeShare(step) * solo::opacityShare(opacity); }
+
 // What probe::stepArrows and probe::stepNear decide, done with the game's icons; a handle is an index into g_chevrons.
 // The game may have cleared an icon (a new session) and given its slot to one of its own, so each is checked before it
 // is touched.
@@ -669,7 +675,7 @@ struct ChevronProps {
     void fade(int i, int step) {
         const Chevron& c = g_chevrons[i];
         if (!iconOurs(c.slot, c.at)) return;
-        const float share = probe::fadeShare(step);
+        const float share = chevronStrength(step, inEffect().opacity);
         iconFade(c.slot, share);
         if (g_evidence.strengthRead || !(share < 1.f)) return;
         g_evidence.strengthRead = true;
@@ -716,6 +722,7 @@ struct ChevronProps {
         if (slot < 0 || slot >= kIconSlots) return unfilled("the game made none", inUse);
         iconState(slot, kIconShown);
         iconNumber(slot, set.size);
+        if (set.opacity != solo::kOpacityMost) iconFade(slot, solo::opacityShare(set.opacity));  // created at strength 1
         const int phase = hints ? 0 : g_arrowSerial++ % probe::kPulseWave;
         *c = Chevron{slot, {pose.at.x, pose.at.y, pose.at.z}, lies, {}, false, !found, !found, phase,
                      hints ? 0 : probe::pulseCount(g_wave.clock, phase)};
@@ -797,10 +804,10 @@ void logKindAtStart(int kind) {
     const Settings& s = g_sets[kind];
     const char* const route = solo::kKindNames[kind].route;
     if (!s.arrows) return plog("route arrows: on: on a %s route, none (its Show Arrows is off)", route);
-    plog("route arrows: on: on a %s route, the game's chevrons (kind %08X, size %.1f, tilt %d, pulse: %s) every %d m "
-         "along the GPS route smoothed over %.0f m either way, from %.0f to %d m ahead, each fading out over the "
-         "%.0f m before the car's front reaches it, in %s with %s kick; lane changes: %s; hints %s; %s, %s",
-         route, unsigned(kIconChevronB), s.size, s.tilt, kPulseLabels[s.pulse], s.spacing,
+    plog("route arrows: on: on a %s route, the game's chevrons (kind %08X, size %.1f, opacity %d%%, tilt %d, pulse: %s) "
+         "every %d m along the GPS route smoothed over %.0f m either way, from %.0f to %d m ahead, each fading out over "
+         "the %.0f m before the car's front reaches it, in %s with %s kick; lane changes: %s; hints %s; %s, %s",
+         route, unsigned(kIconChevronB), s.size, s.opacity, s.tilt, kPulseLabels[s.pulse], s.spacing,
          probe::kSmoothHalf * probe::kSmoothStep, probe::kArrowFirst, probe::arrowReach(s.reach, s.spacing),
          probe::kArrowFade, g_kindHolds >= 0 ? probe::kIconPresets[s.colour].label : "the race's pink",
          g_kindHolds >= 0 ? "no" : "the", kLaneLabels[s.lane], s.hints ? "on" : "off",
@@ -845,7 +852,8 @@ const char* startArrows() {
     g_smoothWork.reserve(kSmoothWorkMost);
     g_wholeRoute.reserve(kGpsMaxCount);
     g_arrowsOn = true;
-    g_colourDirty = g_layAgain = g_poseAgain = g_rowsTouched = g_arrowsWaiting = g_arrowsShort = g_routeEndKnown = false;
+    g_colourDirty = g_layAgain = g_poseAgain = g_opacityDirty = g_rowsTouched = g_arrowsWaiting = g_arrowsShort =
+        g_routeEndKnown = false;
     g_slotsLookAt = 0;
     g_slotsSaid = -1;
     g_slotChoice = probe::SlotChoice{};
@@ -912,17 +920,20 @@ bool followable(const SlotLook& l, int k, probe::V3 car) {
 
 // The arrows follow a route of another kind from this tick on: its values take over, and each one that differs from
 // those in effect until now does what the player's own change of its row would do (solo::marksBetween): another size or
-// spacing lays the arrows again, another tilt poses them anew, another colour sets the chevron kind; the rest is read
-// as the tick goes. The watch for standing still is not started anew for it. One line in the log.
+// spacing lays the arrows again, another tilt poses them anew, another colour sets the chevron kind, another opacity
+// sets every chevron's strength anew; the rest is read as the tick goes. The watch for standing still is not started
+// anew for it. One line in the log.
 void followKind(int kind) {
     const solo::Marks marks = solo::marksBetween(inEffect(), g_sets[kind]);
     g_routeKind = kind;
     g_layAgain = g_layAgain || marks.layAgain;
     g_poseAgain = g_poseAgain || marks.poseAgain;
     g_colourDirty = g_colourDirty || marks.colour;
-    plog("route arrows: now on a %s route, with its values: laid again %s, posed anew %s, colour changed %s",
+    g_opacityDirty = g_opacityDirty || marks.opacity;
+    plog("route arrows: now on a %s route, with its values: laid again %s, posed anew %s, colour changed %s, "
+         "opacity changed %s",
          solo::kKindNames[kind].route, marks.layAgain ? "yes" : "no", marks.poseAgain ? "yes" : "no",
-         marks.colour ? "yes" : "no");
+         marks.colour ? "yes" : "no", marks.opacity ? "yes" : "no");
 }
 
 // The route the arrows follow (probe::routeSlot chooses among the slots at the time `now`, the car at `car`; the slot
@@ -1128,6 +1139,23 @@ void logNudge(const probe::Nudge& n, double now) {
                                "the car came back"};
     plog("route arrows: nudge: over after %.1f s, at most %.1f m aside (%s)", over, g_nudgeMost,
          why[std::min_element(std::begin(shares), std::end(shares)) - std::begin(shares)]);
+}
+
+// Every chevron out takes the opacity in effect, where it lies: its strength becomes the fade step it last showed times
+// the Opacity row's share. The arrows and the hints, those on the route and those fading out alike.
+void applyOpacity() {
+    const int percent = inEffect().opacity;
+    const float opacity = solo::opacityShare(percent);
+    int changed = 0;
+    for (const probe::ArrowRun* run : {&g_run, &g_near})
+        for (const std::vector<probe::PlacedArrow>* list : {&run->arrows, &run->leaving})
+            for (const probe::PlacedArrow& a : *list) {
+                const Chevron& c = g_chevrons[a.prop];
+                if (!iconOurs(c.slot, c.at)) continue;
+                iconFade(c.slot, probe::fadeShare(a.step) * opacity);
+                ++changed;
+            }
+    plog("route arrows: now at %d%% opacity: %d chevron(s) restyled", percent, changed);
 }
 
 // While the game is paused, only the wave's clock is held: its last step's time moves on by each paused tick's interval, as the
@@ -1405,6 +1433,10 @@ void arrowsTick(double now) {
         const int want = inEffect().colour;
         if (setChevronKind(&probe::kIconPresets[want])) g_kindHolds = want;
     }
+    if (g_opacityDirty) {
+        g_opacityDirty = false;
+        applyOpacity();
+    }
     const int asked = g_asksTotal.n;
     const double t0 = nowSec();
     arrowsStep(now);
@@ -1464,7 +1496,7 @@ void resetState() {
         g_sets[k] = Settings{};
         g_sets[k].colour = solo::kColourDefaults[k];
     }
-    g_colourDirty = g_layAgain = g_poseAgain = g_rowsTouched = false;
+    g_colourDirty = g_layAgain = g_poseAgain = g_opacityDirty = g_rowsTouched = false;
     g_arrowsRefused = nullptr;
     g_arrowsOn = g_arrowsWaiting = g_arrowsShort = g_routeEndKnown = false;
     g_slotChoice = probe::SlotChoice{};
@@ -1544,6 +1576,14 @@ void onColour(int kind, int picked) {
     if (picked < 0 || picked >= probe::kIconPresetCount || picked == colour) return;
     colour = picked;
     if (kind == g_routeKind) g_colourDirty = g_arrowsOn;
+}
+// A new opacity while the arrows are on and follow a route of its kind: the tick sets every chevron's strength to it.
+void onOpacity(int kind, int percent) {
+    Settings& s = g_sets[kind];
+    g_rowsTouched = true;
+    if (percent < solo::kOpacityLeast || percent > solo::kOpacityMost || percent == s.opacity) return;
+    s.opacity = percent;
+    if (kind == g_routeKind) g_opacityDirty = g_arrowsOn;
 }
 // A new tilt while the arrows are on and follow a route of its kind: the tick poses every chevron on the route anew.
 void onTilt(int kind, int degrees) {
