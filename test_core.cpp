@@ -3845,9 +3845,10 @@ static void checkSoloValues() {
 // position of that tab's kind: only that kind's position of that row can change, within its range; the step names that
 // kind and row exactly when it changed; Left, Right and Enter leave the selection; a switch flips on each; a list goes
 // round both ends, Enter as Right; a number stops at both ends and leaves Enter alone; none makes the menu ask. In
-// About: Up, Down, Left and Right change nothing, the selected row included, and Enter alone makes the menu ask. While
-// it asks no key does anything, a tab's neither. A tab or a selected row out of range is the first's. Then a random
-// walk of 100,000 keys keeps all of it.
+// About: Up and Down step the selected line round Language and Menu Key; on Menu Key only Enter acts, making the menu
+// ask; on Language Left, Right and Enter step the language round all kLangChoices choices, wrapping both ends, and
+// nothing else changes. While it asks no key does anything, a tab's neither. A tab, a selected row or About's line out
+// of range is the first's. Then a random walk of 100,000 keys keeps all of it.
 static void checkSoloMenu() {
     using namespace solo;
     const Nav keys[] = {kNavUp, kNavDown, kNavLeft, kNavRight, kNavEnter, kNavTabBefore, kNavTabAfter};
@@ -3862,10 +3863,11 @@ static void checkSoloMenu() {
         m.cursor = cursor;
         return m;
     };
-    auto none = [](const MenuChange& c) { return c.kind == -1 && c.row == -1; };
+    auto none = [](const MenuChange& c) { return c.kind == -1 && c.row == -1 && !c.language; };
     {
         Menu m;
-        CHECK(!m.open && m.tab == kRouteWaypoint && m.cursor == 0 && !m.asking);
+        CHECK(!m.open && m.tab == kRouteWaypoint && m.cursor == 0 && m.language == kLangAuto &&
+              m.aboutCursor == kAboutLanguage && !m.asking);
     }
 
     for (int tab = 0; tab < kTabs; ++tab)
@@ -3935,11 +3937,49 @@ static void checkSoloMenu() {
         }
     }
 
-    for (int cursor : {-1000, -1, 0, 3, kRowCount - 1, int(kRowCount), 1000})
-        for (Nav key : rowKeys) {
-            Menu t = menuAt(kTabAbout, cursor);
-            CHECK(none(menuStep(t, key)) && t.tab == kTabAbout && t.cursor == cursor && samePositions(t.pos, def));
-            CHECK(t.asking == (key == kNavEnter));
+    {  // About's two lines: Up and Down step round them; on Menu Key Enter alone makes the menu ask
+        Menu t = menuAt(kTabAbout, 5);
+        CHECK(none(menuStep(t, kNavUp)) && t.aboutCursor == kAboutMenuKey);
+        CHECK(none(menuStep(t, kNavDown)) && t.aboutCursor == kAboutLanguage);
+        CHECK(none(menuStep(t, kNavDown)) && t.aboutCursor == kAboutMenuKey);
+        CHECK(t.tab == kTabAbout && t.cursor == 5 && t.language == kLangAuto && samePositions(t.pos, def) && !t.asking);
+        for (Nav key : {kNavUp, kNavDown, kNavLeft, kNavRight}) {
+            Menu u = t;
+            const int want = key == kNavUp || key == kNavDown ? kAboutLanguage : kAboutMenuKey;
+            CHECK(none(menuStep(u, key)) && u.aboutCursor == want && !u.asking && u.language == kLangAuto);
+        }
+        Menu ask = t;
+        CHECK(none(menuStep(ask, kNavEnter)) && ask.asking && ask.aboutCursor == kAboutMenuKey &&
+              ask.cursor == 5 && ask.language == kLangAuto && samePositions(ask.pos, def));
+    }
+    for (int bad : {-1000, -1, int(kAboutRows), int(kAboutRows) + 1, 1000}) {  // About's line out of range is Language
+        Menu t = menuAt(kTabAbout, 5);
+        t.aboutCursor = bad;
+        CHECK(none(menuStep(t, kNavDown)) && t.aboutCursor == kAboutMenuKey && t.language == kLangAuto);
+        Menu u = menuAt(kTabAbout, 5);
+        u.aboutCursor = bad;
+        const MenuChange got = menuStep(u, kNavEnter);
+        CHECK(got.language && got.kind == -1 && got.row == -1 && u.language == 1 && !u.asking &&
+              u.aboutCursor == kAboutLanguage);
+        Menu v = menuAt(kTabAbout, 5);
+        v.aboutCursor = bad;
+        const MenuChange left = menuStep(v, kNavLeft);
+        CHECK(left.language && left.kind == -1 && left.row == -1 && v.language == kLangChoices - 1 &&
+              v.aboutCursor == kAboutLanguage);
+    }
+    for (int start = 0; start < kLangChoices; ++start)  // Language: Left back, Right and Enter forward, wrapping
+        for (Nav key : {kNavLeft, kNavRight, kNavEnter}) {
+            Menu t = menuAt(kTabAbout, 3);
+            t.language = start;
+            t.aboutCursor = kAboutLanguage;
+            const MenuChange got = menuStep(t, key);
+            const bool step = key == kNavLeft || key == kNavRight || key == kNavEnter;
+            const int want = !step ? start
+                             : key == kNavLeft ? (start + kLangChoices - 1) % kLangChoices
+                                               : (start + 1) % kLangChoices;
+            CHECK(t.language == want && got.language == (want != start) && got.kind == -1 && got.row == -1);
+            CHECK(!t.asking && t.tab == kTabAbout && t.cursor == 3 && t.aboutCursor == kAboutLanguage &&
+                  samePositions(t.pos, def));
         }
 
     for (int tab : {-1, 0, 1, 2, 3, kTabs})
@@ -3947,8 +3987,10 @@ static void checkSoloMenu() {
             for (Nav key : keys) {
                 Menu t = menuAt(tab, cursor);
                 t.asking = true;
+                t.aboutCursor = kAboutMenuKey;
+                t.language = 3;
                 CHECK(none(menuStep(t, key)) && t.asking && t.tab == tab && t.cursor == cursor &&
-                      samePositions(t.pos, def));
+                      t.aboutCursor == kAboutMenuKey && t.language == 3 && samePositions(t.pos, def));
             }
 
     for (int bad : {-1000, -1, kTabs, kTabs + 1, 1000})  // a tab out of range is the first's, Waypoint
@@ -3956,7 +3998,9 @@ static void checkSoloMenu() {
             for (Nav key : keys) {
                 Menu t = menuAt(bad, cursor), first = menuAt(kRouteWaypoint, cursor);
                 const MenuChange got = menuStep(t, key), want = menuStep(first, key);
-                CHECK(got.kind == want.kind && got.row == want.row && t.tab == first.tab && t.cursor == first.cursor);
+                CHECK(got.kind == want.kind && got.row == want.row && got.language == want.language &&
+                      t.tab == first.tab && t.cursor == first.cursor && t.language == first.language &&
+                      t.aboutCursor == first.aboutCursor);
                 CHECK(samePositions(t.pos, first.pos) && t.asking == first.asking);
             }
     for (int kind = 0; kind < kRouteKinds; ++kind)  // a selected row out of range is the first
@@ -3964,7 +4008,9 @@ static void checkSoloMenu() {
             for (Nav key : rowKeys) {
                 Menu t = menuAt(kind, bad), first = menuAt(kind, 0);
                 const MenuChange got = menuStep(t, key), want = menuStep(first, key);
-                CHECK(got.kind == want.kind && got.row == want.row && t.tab == first.tab && t.cursor == first.cursor);
+                CHECK(got.kind == want.kind && got.row == want.row && got.language == want.language &&
+                      t.tab == first.tab && t.cursor == first.cursor && t.language == first.language &&
+                      t.aboutCursor == first.aboutCursor);
                 CHECK(samePositions(t.pos, first.pos) && !t.asking);
             }
 
@@ -3974,17 +4020,28 @@ static void checkSoloMenu() {
         const Nav key = keys[rnd.below(int(sizeof keys / sizeof keys[0]))];
         int before[kRouteKinds][kRowCount];
         std::memcpy(before, w.pos, sizeof before);
-        const int tab = w.tab, cursor = w.cursor;
+        const int tab = w.tab, cursor = w.cursor, aboutCursor = w.aboutCursor, language = w.language;
         const MenuChange got = menuStep(w, key);
-        // The menu asks exactly after Enter in About; the walk then answers, as the plugin does.
-        CHECK(w.asking == (tab == kTabAbout && key == kNavEnter));
+        // The menu asks exactly after Enter on About's Menu Key line; the walk then answers, as the plugin does.
+        const bool inAbout = tab == kTabAbout;
+        CHECK(w.asking == (inAbout && aboutCursor == kAboutMenuKey && key == kNavEnter));
         w.asking = false;
         const bool tabKey = key == kNavTabBefore || key == kNavTabAfter;
         const int tabNow = key == kNavTabAfter    ? (tab + 1) % kTabs
                            : key == kNavTabBefore ? (tab + kTabs - 1) % kTabs
                                                   : tab;
         CHECK(w.tab == tabNow);
-        if (tab == kTabAbout || (key != kNavUp && key != kNavDown)) CHECK(w.cursor == cursor);
+        if (inAbout || (key != kNavUp && key != kNavDown)) CHECK(w.cursor == cursor);
+        const int wantAbout = !inAbout ? aboutCursor
+                              : key == kNavUp ? (aboutCursor + kAboutRows - 1) % kAboutRows
+                              : key == kNavDown ? (aboutCursor + 1) % kAboutRows
+                                                : aboutCursor;
+        CHECK(w.aboutCursor == wantAbout);
+        const bool onLanguage = inAbout && aboutCursor == kAboutLanguage;
+        const int wantLang = !onLanguage ? language
+                             : key == kNavLeft ? (language + kLangChoices - 1) % kLangChoices
+                             : (key == kNavRight || key == kNavEnter) ? (language + 1) % kLangChoices : language;
+        CHECK(w.language == wantLang && got.language == (wantLang != language));
         bool inRange = w.cursor >= 0 && w.cursor < kRowCount, others = true;
         for (int k = 0; k < kRouteKinds; ++k)
             for (int o = 0; o < kRowCount; ++o) {
@@ -3992,8 +4049,10 @@ static void checkSoloMenu() {
                 if (k != got.kind || o != got.row) others = others && w.pos[k][o] == before[k][o];
             }
         CHECK(inRange && others);
-        CHECK(none(got) || (!tabKey && solo::kindValid(tab) && got.kind == tab && got.row == cursor &&
-                            w.pos[tab][cursor] != before[tab][cursor]));
+        if (got.language) CHECK(onLanguage && !tabKey && got.kind == -1 && got.row == -1);
+        else if (got.row >= 0) CHECK(!tabKey && solo::kindValid(tab) && got.kind == tab && got.row == cursor &&
+                                     w.pos[tab][cursor] != before[tab][cursor]);
+        else CHECK(got.kind == -1 && got.row == -1);
     }
 }
 
@@ -4008,6 +4067,10 @@ static const char kIniDefaults[] =
     "ScrollLock,\r\n"
     "; or another key's code such as 0x4B (K). Only the keyboard opens the menu; a controller works inside it.\r\n"
     "Menu Key = F11\r\n"
+    "\r\n"
+    "; The menu's language: auto (Windows' display language), or a code:\r\n"
+    "; en, fr, it, de, es, es-MX, pt-BR, ru, pl, ja, ko, zh-CN, zh-TW.\r\n"
+    "Language = auto\r\n"
     "\r\n"
     "; Only for players who also use Kerosene, whose Noclip key is F11 too. Route Arrows says so once, in a corner "
     "message,\r\n"
@@ -4130,14 +4193,15 @@ static solo::Ini parsed(const std::string& s) { return solo::parseIni(s.data(), 
 // A text with zero bytes in it, from a literal: all of it but the literal's own end.
 template <size_t N> static std::string bytes(const char (&s)[N]) { return std::string(s, N - 1); }
 
-// The ini: the defaults' text byte for byte, its lines ASCII and at most 120 long; Menu Key's line and the notice's
-// once each, in that order, before the sections; the three sections' headers once each and in order, each with every
+// The ini: the defaults' text byte for byte, its lines ASCII and at most 120 long; Menu Key's line, Language's line and
+// the notice's once each, in that order, before the sections; the three sections' headers once each and in order, each with every
 // row's line once, in order, under its note in the first and under kIniSameAs's line alone in the others; each kind's
 // values written under its own header. The round trip of the defaults, of every position of every row of every kind and
 // of 2,000 random settings of all three kinds, each with three keys and the notice both ways, and of every key the file
 // may name; a key that cannot be used written as F11. The empty text; what is tolerated; each kind of wrong line with
 // its note and the default (the kind's own) or the nearest value; a comment after a value; the later of two lines, and
-// of two sections; each of the 35 settings' lines broken alone; the notes' limit; Menu Key's names and what it refuses.
+// of two sections; each of the 36 settings' lines broken alone; the notes' limit; Menu Key's names and what it refuses;
+// Language's codes, case, auto and what it refuses.
 // The sections: the headers' forms and case; a line starting with '[' that is no section, with what follows it skipped;
 // a row's line before any header; Menu Key and the notice inside a section and inside a skipped part; the file an
 // earlier build wrote; found up to 35; hostile lines; and the fuzz: random bytes, the default text with bytes changed,
@@ -4165,10 +4229,12 @@ static void checkSoloIni() {
             if (lines[i].compare(0, head.size(), head) == 0 && !found++) *where = i;
         return found;
     };
-    size_t keyAt = 0, noticeAt = 0, headerAt[kRouteKinds] = {};
+    size_t keyAt = 0, langAt = 0, noticeAt = 0, headerAt[kRouteKinds] = {};
     CHECK(startingWith("Menu Key = ", 0, lines.size(), &keyAt) == 1 && lines[keyAt] == "Menu Key = F11");
+    CHECK(startingWith("Language = ", 0, lines.size(), &langAt) == 1 && lines[langAt] == "Language = auto" &&
+          langAt > keyAt);
     CHECK(startingWith("Kerosene Notice Shown = ", 0, lines.size(), &noticeAt) == 1 &&
-          lines[noticeAt] == "Kerosene Notice Shown = No" && noticeAt > keyAt);
+          lines[noticeAt] == "Kerosene Notice Shown = No" && noticeAt > langAt);
     for (int k = 0; k < kRouteKinds; ++k) {
         CHECK(startingWith(kKindNames[k].header, 0, lines.size(), &headerAt[k]) == 1 &&
               lines[headerAt[k]] == kKindNames[k].header);
@@ -4202,16 +4268,18 @@ static void checkSoloIni() {
         CHECK(w < sw && sw < m && m < sm && sm < r && r < sr && sr != std::string::npos);
     }
 
-    CHECK(kIniSettings == 35);
-    auto roundTrip = [](const int pos[][kRowCount], int key, bool notice) {
-        const Ini ini = parsed(formatIni(pos, key, notice));
+    CHECK(kIniSettings == 36);
+    auto roundTrip = [](const int pos[][kRowCount], int key, bool notice, int language) {
+        const Ini ini = parsed(formatIni(pos, key, notice, language));
         return samePositions(ini.pos, pos) && ini.menuKey == key && ini.noticeShown == notice &&
-               ini.found == kIniSettings && ini.notes.empty();
+               ini.language == language && ini.found == kIniSettings && ini.notes.empty();
     };
-    // Each set of positions with F11, Home and a key with no name, and the notice not shown and shown.
+    // Each set of positions with F11, Home and a key with no name, and the notice not shown and shown; and with F11 and
+    // no notice, each language choice (auto and the thirteen languages).
     auto roundTrips = [&roundTrip](const int pos[][kRowCount]) {
         for (int key : {kKeyF11, 0x24, 0x4B})
-            for (bool notice : {false, true}) CHECK(roundTrip(pos, key, notice));
+            for (bool notice : {false, true}) CHECK(roundTrip(pos, key, notice, kLangAuto));
+        for (int language = 0; language < kLangChoices; ++language) CHECK(roundTrip(pos, kKeyF11, false, language));
     };
     roundTrips(def);
     for (int k = 0; k < kRouteKinds; ++k)
@@ -4230,10 +4298,16 @@ static void checkSoloIni() {
         roundTrips(pos);
     }
     for (int vk = 0; vk < kKeyCodes; ++vk)
-        if (keyUsable(vk)) CHECK(roundTrip(def, vk, false) && roundTrip(def, vk, true));
+        if (keyUsable(vk)) CHECK(roundTrip(def, vk, false, kLangAuto) && roundTrip(def, vk, true, kLangAuto));
     CHECK(formatIni(def, 0x4B, false).find("\r\nMenu Key = 0x4B\r\n") != std::string::npos);
     for (int refused : {0, kKeyEnter, 0xC3, 0xC8, 300, kKeyQ, kKeyE})  // written as F11
         CHECK(formatIni(def, refused, false) == text);
+    for (int language = 0; language < kLangChoices; ++language) {  // Language's line, auto or the language's code
+        const std::string with = formatIni(def, kMenuKeyDefault, false, language);
+        const std::string line = std::string("\r\nLanguage = ") + (language ? kLangCodes[language - 1] : "auto") + "\r\n";
+        CHECK(with.find(line) != std::string::npos);
+    }
+    CHECK(formatIni(def, kMenuKeyDefault, false, kLangCount + 5) == text);  // out of range: auto
     {
         std::string yes = text;
         const std::string no = "\r\nKerosene Notice Shown = No\r\n";
@@ -4242,7 +4316,8 @@ static void checkSoloIni() {
     }
 
     for (const Ini& e : {parseIni("", 0), parseIni(nullptr, 0)})
-        CHECK(samePositions(e.pos, def) && e.menuKey == kMenuKeyDefault && !e.noticeShown && e.found == 0 && e.notes.empty());
+        CHECK(samePositions(e.pos, def) && e.menuKey == kMenuKeyDefault && !e.noticeShown &&
+              e.language == kLangAuto && e.found == 0 && e.notes.empty());
 
     // Tolerated: LF alone, a byte order mark, spaces and tabs, any case and no spaces round '=', comment lines, blank
     // lines.
@@ -4255,8 +4330,8 @@ static void checkSoloIni() {
         for (char c : text)
             if (c != '\r') lf += c;
         const Ini ini = parsed(lf);
-        CHECK(samePositions(ini.pos, def) && ini.menuKey == kMenuKeyDefault && ini.found == kIniSettings &&
-              ini.notes.empty());
+        CHECK(samePositions(ini.pos, def) && ini.menuKey == kMenuKeyDefault && ini.language == kLangAuto &&
+              ini.found == kIniSettings && ini.notes.empty());
         const Ini bom = parsed("\xEF\xBB\xBF" + text);
         CHECK(samePositions(bom.pos, def) && bom.found == kIniSettings && bom.notes.empty());
     }
@@ -4347,11 +4422,13 @@ static void checkSoloIni() {
         int written[kRouteKinds][kRowCount];
         for (int k = 0; k < kRouteKinds; ++k)
             for (int r = 0; r < kRowCount; ++r) written[k][r] = (def[k][r] + 1) % kRows[r].count;
-        const std::string file = formatIni(written, 0x24, true);
-        for (int s = 0; s < kIniSettings; ++s) {  // the rows' kind by kind, then Menu Key and the notice
-            const bool isRow = s < kRouteKinds * kRowCount, isKey = s == kRouteKinds * kRowCount;
+        const std::string file = formatIni(written, 0x24, true, kLangFr + 1);
+        for (int s = 0; s < kIniSettings; ++s) {  // the rows' kind by kind, then Menu Key, the notice and Language
+            const int base = kRouteKinds * kRowCount;
+            const bool isRow = s < base, isKey = s == base, isNotice = s == base + 1, isLanguage = s == base + 2;
             const int kind = s / kRowCount, row = s % kRowCount;
-            std::string label = isKey ? "Menu Key" : "Kerosene Notice Shown", value = isKey ? "Home" : "Yes";
+            std::string label = isKey ? "Menu Key" : isNotice ? "Kerosene Notice Shown" : "Language";
+            std::string value = isKey ? "Home" : isNotice ? "Yes" : "fr";
             size_t from = 0;
             if (isRow) {
                 label = kRows[row].label;
@@ -4368,7 +4445,8 @@ static void checkSoloIni() {
             for (int k = 0; k < kRouteKinds; ++k)
                 for (int o = 0; o < kRowCount; ++o)
                     CHECK(ini.pos[k][o] == (isRow && k == kind && o == row ? def[k][o] : written[k][o]));
-            CHECK(ini.menuKey == (isKey ? kMenuKeyDefault : 0x24) && ini.noticeShown == (s != kIniSettings - 1));
+            CHECK(ini.menuKey == (isKey ? kMenuKeyDefault : 0x24) && ini.noticeShown == !isNotice &&
+                  ini.language == (isLanguage ? kLangAuto : kLangFr + 1));
             CHECK(ini.found == kIniSettings - 1 && ini.notes.size() == 1);
         }
     }
@@ -4404,6 +4482,36 @@ static void checkSoloIni() {
           std::vector<std::string>{"line 1: Menu Key = \"auto\" names no key that can be used: F11 is used"});
     CHECK(parsed("Menu Key = 0x51\r\n").notes ==
           std::vector<std::string>{"line 1: Menu Key = \"0x51\" names no key that can be used: F11 is used"});
+
+    // Language: auto or a code, in any case; a file without the line is auto; what is neither leaves auto and gets a
+    // note; later lines decide as for the other settings, wrong ones too; inside a section it is read as well.
+    CHECK(parsed("").language == kLangAuto);
+    for (int language = 0; language < kLangChoices; ++language) {
+        if (language == kLangAuto) {
+            for (const char* value : {"auto", "AUTO", "Auto"}) {
+                const Ini ini = parsed(std::string("Language = ") + value + "\r\n");
+                CHECK(ini.language == kLangAuto && ini.found == 1 && ini.notes.empty());
+            }
+            continue;
+        }
+        const std::string code = kLangCodes[language - 1];
+        for (bool upper : {false, true}) {
+            std::string value = upper ? inCase(code, true) : code;
+            const Ini ini = parsed(std::string("Language = ") + value + "\r\n");
+            CHECK(ini.language == language && ini.found == 1 && ini.notes.empty());
+        }
+    }
+    for (const char* value : {"", "de-DE", "es-ES", "Auto!", "english", "zh", "pt", "en-US", "0", "auto"}) {
+        if (!std::strcmp(value, "auto")) continue;
+        const Ini ini = parsed(std::string("Language = fr\nlanguage =") + value + "\n");
+        CHECK(ini.language == kLangAuto && ini.found == 0 && ini.notes.size() == 1);
+    }
+    CHECK(parsed("Language = zh-tw\n").language == kLangZhTw + 1);  // the section-reading path leaves case alone
+    CHECK(parsed("Language = de-DE\n").notes ==
+          std::vector<std::string>{"line 1: Language = \"de-DE\" is not auto or a language code: auto is used"});
+    CHECK(parsed("Language = auto\nLanguage = ja\n").language == kLangJa + 1);
+    CHECK(parsed("Language = ja\nLanguage = ???\n").language == kLangAuto);
+    CHECK(parsed("[Races]\nLanguage = ko\nTilt = 10\n").language == kLangKo + 1);
 
     // The section headers: a kind's section name in brackets, in any case, with spaces and tabs inside the brackets and
     // around them.
@@ -4516,6 +4624,7 @@ static void checkSoloIni() {
     // random lines of the file's own kinds.
     auto sane = [](const Ini& ini) {
         bool ok = ini.notes.size() <= size_t(kNotesMost + 1) && ini.found >= 0 && ini.found <= kIniSettings;
+        ok = ok && ini.language >= kLangAuto && ini.language <= kLangCount;
         for (int k = 0; k < kRouteKinds; ++k)
             for (int r = 0; r < kRowCount; ++r) ok = ok && ini.pos[k][r] >= 0 && ini.pos[k][r] < kRows[r].count;
         return ok && keyUsable(ini.menuKey);
@@ -5169,6 +5278,316 @@ static void checkSoloTimers() {
     char out[2][kWrapChars];
     CHECK(wrapText("", 52, 2, out) == 0 && wrapText(nullptr, 52, 2, out) == 0 && wrapText("text", 52, 0, out) == 0);
     CHECK(wrapText("   ", 52, 2, out) == 0 && wrapText("text", 0, 2, out) == 0);
+}
+
+// The menu's languages (solo_texts.h): the thirteen of GTA VI's interface, their codes and names, Windows' language
+// ids mapped to them, Auto and the choice in effect; the table complete in every language, valid UTF-8, the English row
+// printable ASCII, and every format string's directives (%s, %d, %u) the English ones in the same order; the English
+// row what tabName, kRows, optionLabel and shownText say; the localized menu labels and values non-empty and within
+// the menu's buffers; the localized state lines and corner messages within theirs; and the wrap of Chinese, Japanese
+// and Korean text, two columns a character, never in the middle of one.
+static void checkSoloLanguage() {
+    using namespace solo;
+    CHECK(kLangCount == 13 && kLangChoices == 14);
+    auto validUtf8 = [](const char* s) {
+        int n = 0;
+        for (const char* p = s; *p;) {
+            const unsigned char c = static_cast<unsigned char>(*p);
+            int len = 0;
+            if (c < 0x80) len = 1;
+            else if ((c & 0xE0) == 0xC0 && c >= 0xC2) len = 2;
+            else if ((c & 0xF0) == 0xE0) len = 3;
+            else if ((c & 0xF8) == 0xF0 && c <= 0xF4) len = 4;
+            else return false;
+            for (int i = 1; i < len; ++i)
+                if ((static_cast<unsigned char>(p[i]) & 0xC0) != 0x80) return false;
+            p += len;
+            ++n;
+        }
+        return n > 0;
+    };
+    // The format's directives, in order; % alone or followed by anything else is an error (ok false).
+    auto directives = [](const char* text, bool* ok) {
+        std::string out;
+        *ok = true;
+        for (const char* p = text; *p; ++p)
+            if (*p == '%') {
+                const char k = p[1];
+                if (k != 's' && k != 'd' && k != 'u') *ok = false;
+                else {
+                    out += '%';
+                    out += k;
+                    ++p;
+                }
+            }
+        return out;
+    };
+
+    // The codes and names: distinct, non-empty, ASCII codes; langFromCodeN in any case, English for none.
+    for (int i = 0; i < kLangCount; ++i) {
+        const size_t n = std::strlen(kLangCodes[i]);
+        CHECK(n >= 2 && n <= 5 && asciiText(kLangCodes[i]));
+        CHECK(validUtf8(kLangNames[i]) && std::strcmp(kLangNames[i], kLangCodes[i]) != 0);
+        for (int j = 0; j < i; ++j) {
+            CHECK(std::strcmp(kLangCodes[i], kLangCodes[j]) != 0);
+            CHECK(std::strcmp(kLangNames[i], kLangNames[j]) != 0);
+        }
+        int lang = -1;
+        CHECK(langFromCodeN(kLangCodes[i], n, &lang) && lang == i);
+        const std::string upper = inCase(kLangCodes[i], true);
+        CHECK(langFromCodeN(upper.data(), upper.size(), &lang) && lang == i);
+    }
+    for (const char* bad : {"", "e", "en-US", "es-ES", "zh", "pt", "de-DE", "auto", "xx", "fr "}) {
+        int lang = -1;
+        CHECK(!langFromCodeN(bad, std::strlen(bad), &lang) && lang == kLangEn);
+    }
+
+    // Windows' language ids: the primary language decides; Spanish is Spain's for its two sort orders and Mexico's for
+    // the rest; Chinese is Traditional for Taiwan, Hong Kong and Macau and Simplified for the rest; any other is English.
+    CHECK(langFromLangId(0x0409) == kLangEn && langFromLangId(0x0809) == kLangEn && langFromLangId(0x040C) == kLangFr &&
+          langFromLangId(0x0410) == kLangIt && langFromLangId(0x0407) == kLangDe && langFromLangId(0x0419) == kLangRu &&
+          langFromLangId(0x0415) == kLangPl && langFromLangId(0x0411) == kLangJa && langFromLangId(0x0412) == kLangKo);
+    CHECK(langFromLangId(0x040A) == kLangEs && langFromLangId(0x0C0A) == kLangEs && langFromLangId(0x080A) == kLangEsMx &&
+          langFromLangId(0x2C0A) == kLangEsMx && langFromLangId(0x540A) == kLangEsMx);
+    CHECK(langFromLangId(0x0416) == kLangPtBr && langFromLangId(0x0816) == kLangPtBr);
+    CHECK(langFromLangId(0x0804) == kLangZhCn && langFromLangId(0x1004) == kLangZhCn &&
+          langFromLangId(0x0004) == kLangZhCn && langFromLangId(0x0404) == kLangZhTw &&
+          langFromLangId(0x0C04) == kLangZhTw && langFromLangId(0x1404) == kLangZhTw);
+    CHECK(langFromLangId(0x0413) == kLangEn && langFromLangId(0) == kLangEn && langFromLangId(0x7FFF) == kLangEn);
+
+    // Auto follows the system's; a choice its own; out of range English (Auto with a system out of range too).
+    for (int system = 0; system < kLangCount; ++system) {
+        CHECK(langInEffect(kLangAuto, system) == system);
+        for (int choice = 1; choice <= kLangCount; ++choice) CHECK(langInEffect(choice, system) == choice - 1);
+        CHECK(langInEffect(-3, system) == kLangEn && langInEffect(kLangCount + 1, system) == kLangEn);
+    }
+    CHECK(langInEffect(kLangAuto, -1) == kLangEn && langInEffect(kLangAuto, kLangCount) == kLangEn);
+
+    // parseLanguageN and languageCode: auto and every code, any case; what is none leaves auto.
+    int choice = -1;
+    CHECK(parseLanguageN("auto", 4, &choice) && choice == kLangAuto && parseLanguageN("AUTO", 4, &choice) &&
+          choice == kLangAuto);
+    for (int i = 0; i < kLangCount; ++i) {
+        char code[16];
+        languageCode(i + 1, code, sizeof code);
+        CHECK(!std::strcmp(code, kLangCodes[i]));
+        CHECK(parseLanguageN(code, std::strlen(code), &choice) && choice == i + 1);
+        const std::string upper = inCase(code, true);
+        CHECK(parseLanguageN(upper.data(), upper.size(), &choice) && choice == i + 1);
+    }
+    for (int bad : {-5, -1, kLangAuto, kLangCount + 1, 1000}) {
+        char code[16] = "x";
+        languageCode(bad, code, sizeof code);
+        CHECK(!std::strcmp(code, "auto"));
+    }
+    CHECK(parseLanguage("fr", &choice) && choice == kLangFr + 1);
+    CHECK(parseLanguage("zh-TW", &choice) && choice == kLangZhTw + 1);
+    for (const char* bad : {"", "de-DE", "en-US", "auto ", " auto", "english"}) {
+        choice = 7;
+        CHECK(!parseLanguage(bad, &choice) && choice == kLangAuto);
+    }
+    choice = 7;
+    CHECK(!parseLanguage(nullptr, &choice) && choice == kLangAuto);
+    {
+        char code[4] = {1, 1, 1, 1};
+        languageCode(kLangFr + 1, code, 0);
+        CHECK(code[0] == 1 && code[1] == 1 && code[2] == 1 && code[3] == 1);
+    }
+
+    // The Language row's value: the language's own name; for Auto the word in the menu's language and the system's
+    // language in brackets; English for a system out of range.
+    char shown[96];
+    languageShown(kLangAuto, kLangFr, kLangEn, shown, sizeof shown);
+    CHECK(!std::strcmp(shown, "Auto (Français)"));
+    languageShown(kLangAuto, kLangJa, kLangJa, shown, sizeof shown);
+    CHECK(!std::strcmp(shown, "自動 (日本語)"));
+    languageShown(kLangZhTw + 1, kLangEn, kLangEn, shown, sizeof shown);
+    CHECK(!std::strcmp(shown, "繁體中文"));
+    languageShown(kLangAuto, kLangDe, kLangFr, shown, sizeof shown);
+    CHECK(!std::strcmp(shown, "Auto (Deutsch)"));
+    languageShown(kLangCount + 9, kLangPl, kLangDe, shown, sizeof shown);
+    CHECK(!std::strcmp(shown, "Auto (Polski)"));
+    languageShown(kLangAuto, 99, kLangZhCn, shown, sizeof shown);
+    CHECK(!std::strcmp(shown, "自动 (English)"));
+
+    // The table: every language every text, valid UTF-8, non-empty; English printable ASCII; each format's directives
+    // its English ones in order; six texts at least that differ from English in every other language (its own words).
+    int differs[kLangCount] = {};
+    for (int id = 0; id < kTxCount; ++id) {
+        const char* en = kTexts[kLangEn][id];
+        CHECK(en && validUtf8(en) && asciiText(en));
+        for (const char* p = en; *p; ++p) CHECK(static_cast<unsigned char>(*p) >= 0x20);
+        bool okEn = false;
+        const std::string want = directives(en, &okEn);
+        CHECK(okEn);
+        for (int lang = 0; lang < kLangCount; ++lang) {
+            const char* t = kTexts[lang][id];
+            CHECK(t && validUtf8(t));
+            bool ok = false;
+            const std::string got = directives(t, &ok);
+            CHECK(ok && got == want);
+            if (std::strcmp(t, en) != 0) ++differs[lang];
+        }
+        CHECK(tx(-1, id)[0] && !std::strcmp(tx(-1, id), en) && !std::strcmp(tx(kLangCount, id), en));
+    }
+    CHECK(!std::strcmp(tx(kLangEn, -1), "") && !std::strcmp(tx(0, kTxCount), ""));
+    for (int lang = 1; lang < kLangCount; ++lang) CHECK(differs[lang] >= 60);
+    for (int id = kTxTabWaypoint; id <= kTxTabAbout; ++id) CHECK(!std::strcmp(tx(kLangEn, id), tabName(kRouteWaypoint + id - kTxTabWaypoint)));
+    CHECK(!std::strcmp(tx(kLangEn, kTxTabAbout), kAboutName));
+
+    // The localized labels and values: English the same as the English functions; every language valid, non-empty for
+    // a list, a switch or a number's shown value, and fitting the menu's buffers (48 bytes a value, 64 a bracketed one,
+    // 64 the Language value).
+    for (int tab = 0; tab < kTabs; ++tab) {
+        CHECK(!std::strcmp(tabText(kLangEn, tab), tabName(tab)));
+        for (int lang = 0; lang < kLangCount; ++lang) CHECK(validUtf8(tabText(lang, tab)));
+    }
+    CHECK(!std::strcmp(tabText(kLangEn, -1), "") && !std::strcmp(tabText(0, kTabs), ""));
+    CHECK(!std::strcmp(sectionText(kLangEn, kSecLook), "Look") &&
+          !std::strcmp(sectionText(kLangEn, kSecWhere), "Where") &&
+          !std::strcmp(sectionText(kLangEn, kSecWhen), "When"));
+    CHECK(!sectionText(kLangEn, kSecTop) && !sectionText(0, -1) && !sectionText(kLangEn, 99));
+    for (int row = 0; row < kRowCount; ++row) {
+        CHECK(!std::strcmp(rowText(kLangEn, row), kRows[row].label));
+        for (int lang = 0; lang < kLangCount; ++lang) {
+            CHECK(validUtf8(rowText(lang, row)));
+            for (int pos = 0; pos < kRows[row].count; ++pos) {
+                char value[96], bracketed[96];
+                shownTextLang(lang, row, pos, value, sizeof value);
+                CHECK(validUtf8(value) && std::strlen(value) < 48);
+                const int n = snprintf(bracketed, sizeof bracketed, "< %s >", value);
+                CHECK(n > 0 && n < 64 && validUtf8(bracketed));
+                if (kRows[row].kind == kNumber) CHECK(!optionText(lang, row, pos)[0]);
+                else CHECK(validUtf8(optionText(lang, row, pos)));
+            }
+            char text[96], again[96];
+            valueText(row, 0, text, sizeof text);
+            shownTextLang(kLangEn, row, 0, again, sizeof again);
+            char base[96];
+            shownText(row, 0, base, sizeof base);
+            CHECK(!std::strcmp(base, again));
+        }
+        for (int pos = 0; pos < kRows[row].count; ++pos) {
+            if (kRows[row].kind != kNumber) CHECK(!std::strcmp(optionText(kLangEn, row, pos), optionLabel(row, pos)));
+            char a[96], b[96];
+            shownText(row, pos, a, sizeof a);
+            shownTextLang(kLangEn, row, pos, b, sizeof b);
+            CHECK(!std::strcmp(a, b));
+        }
+    }
+    CHECK(!std::strcmp(rowText(kLangEn, -1), "") && !std::strcmp(rowText(0, kRowCount), ""));
+    CHECK(!optionText(0, kRowColour, -1)[0] && !optionText(0, kRowColour, probe::kIconPresetCount)[0]);
+    shownTextLang(0, -1, 0, shown, sizeof shown);
+    CHECK(!shown[0]);
+    shownTextLang(0, kRowCount, 0, shown, sizeof shown);
+    CHECK(!shown[0]);
+    for (int lang = 0; lang < kLangCount; ++lang)
+        for (int system = 0; system < kLangCount; ++system) {
+            languageShown(kLangAuto, system, lang, shown, sizeof shown);
+            CHECK(validUtf8(shown) && std::strlen(shown) < 64);
+            languageShown(system + 1, kLangEn, lang, shown, sizeof shown);
+            CHECK(validUtf8(shown) && std::strlen(shown) < 64);
+        }
+
+    // The footer's line in each language, as the menu formats it: the input's key names unchanged, the bottom line
+    // the language's, and with the longest key name fitting the footer's buffer.
+    for (int lang = 0; lang < kLangCount; ++lang)
+        for (int input = 0; input < kInputs; ++input)
+            for (bool about : {false, true})
+                for (bool asking : {false, true}) {
+                    const MenuNames mn = menuNames(static_cast<Input>(input), about, asking, lang);
+                    CHECK(!std::strcmp(mn.before, kInputTexts[input].before) &&
+                          !std::strcmp(mn.after, kInputTexts[input].after));
+                    const int id = kTxKeyArrows + input * 3 + (asking ? 2 : about ? 1 : 0);
+                    CHECK(!std::strcmp(mn.bottom, kTexts[lang][id]));
+                    char footer[256];
+                    const int n = snprintf(footer, sizeof footer, mn.bottom, "PageDown");
+                    CHECK(n > 0 && n < 256 && validUtf8(footer));
+                }
+    CHECK(!std::strcmp(menuNames(kInputKeyboard, false, false, kLangFr).bottom, kTexts[kLangFr][kTxKeyArrows]));
+    CHECK(!std::strcmp(menuNames(kInputKeyboard, false, false).bottom, kInputTexts[0].arrows));
+
+    // The State text's and the corner messages' parts in each language: the reasons fit their buffer (96 bytes), the
+    // counted route fits its buffer (96), a State text its buffer (256), a stopped message its buffer (256) and the
+    // corner message that repeats in tickPiece its buffer (256).
+    char shownState[96], state[256], text[256];
+    for (int lang = 0; lang < kLangCount; ++lang) {
+        for (int id : {kTxReasonWrongBuild, kTxReasonNoBase, kTxReasonNativeMissing, kTxReasonIconBroken,
+                       kTxReasonIconSig, kTxOnFoot, kTxStopped}) {
+            const char* reason = tx(lang, id);
+            CHECK(validUtf8(reason) && std::strlen(reason) < 256);
+            CHECK(snprintf(state, sizeof state, tx(lang, kTxBlocked), reason) < 256);
+            CHECK(snprintf(state, sizeof state, tx(lang, kTxNotStarted), reason) < 256);
+            CHECK(snprintf(state, sizeof state, tx(lang, kTxHidden), reason, tx(lang, kTxSuffixPink)) < 256);
+            CHECK(snprintf(text, sizeof text, tx(lang, kTxOffReason), "0.9.1", reason) < 256);
+        }
+        const char* route = tx(lang, kTxRouteMission);
+        CHECK(snprintf(shownState, sizeof shownState, tx(lang, kTxRouteCountHints), route, 70, 26) < 96);
+        CHECK(validUtf8(shownState) && std::strlen(shownState) < 96);
+        CHECK(snprintf(state, sizeof state, tx(lang, kTxRouteCount), route, 70) < 256);
+        CHECK(snprintf(state, sizeof state, tx(lang, kTxNoChevron), shownState, tx(lang, kTxSuffixNoColour)) < 256);
+        CHECK(snprintf(state, sizeof state, tx(lang, kTxWaitingRoute), tx(lang, kTxSuffixPink)) < 256);
+        CHECK(std::strlen(tx(lang, kTxStoppedStart)) < 256);
+        CHECK(snprintf(text, sizeof text, tx(lang, kTxStoppedFaults), 20) < 256);
+        CHECK(snprintf(text, sizeof text, tx(lang, kTxNoMenuKey), "0.9.1") < 256);
+        CHECK(snprintf(text, sizeof text, tx(lang, kTxReady), "0.9.1", "PageDown", tx(lang, kTxReadyNoArrows)) < 256);
+        CHECK(validUtf8(tx(lang, kTxNoticeKerosene)) && validUtf8(tx(lang, kTxSaveFail)) &&
+              validUtf8(tx(lang, kTxIconOff)));
+        char wrapped[2][kWrapChars];
+        const int n = wrapText(tx(lang, kTxStoppedStart), 52, 2, wrapped);
+        CHECK(n >= 1 && n <= 2);
+        for (int i = 0; i < n; ++i)
+            CHECK(validUtf8(wrapped[i]) && textCols(wrapped[i], std::strlen(wrapped[i])) <= 52 &&
+                  std::strlen(wrapped[i]) < kWrapChars);
+    }
+
+    // The wrap of CJK text: two columns a character, a line at most 52 columns, no character broken or its bytes
+    // split, the whole text when it fits and "..." at the end when it does not; ASCII is one column.
+    {
+        CHECK(utf8Cols("A") == 1 && utf8Cols("é") == 1 && utf8Cols("中") == 2 && utf8Cols("日") == 2 &&
+              utf8Cols("한") == 2 && utf8Cols("あ") == 2 && utf8Cols("Ａ") == 2);
+        CHECK(textCols("Route 路線 70", std::strlen("Route 路線 70")) == 5 + 1 + 4 + 1 + 2);
+    }
+    {
+        std::string cjk;
+        for (int i = 0; i < 30; ++i) cjk += "路";
+        char out[4][kWrapChars];
+        int n = wrapText(cjk.c_str(), 52, 2, out);
+        CHECK(n == 2 && std::strlen(out[0]) == 26 * 3 && std::strlen(out[1]) == 4 * 3);
+        std::string joined = std::string(out[0]) + out[1];
+        CHECK(joined == cjk && textCols(out[0], std::strlen(out[0])) == 52 &&
+              textCols(out[1], std::strlen(out[1])) == 8);
+
+        std::string longText;
+        for (int i = 0; i < 100; ++i) longText += "あ";
+        n = wrapText(longText.c_str(), 52, 1, out);
+        CHECK(n == 1 && textCols(out[0], std::strlen(out[0])) <= 52 && validUtf8(out[0]) &&
+              std::strlen(out[0]) >= 3 && !std::strcmp(out[0] + std::strlen(out[0]) - 3, "..."));
+    }
+    {
+        // Every language's every text wraps into at most two lines of 52 columns, valid UTF-8, never over the buffer.
+        for (int lang = 0; lang < kLangCount; ++lang)
+            for (int id = 0; id < kTxCount; ++id) {
+                char out[2][kWrapChars];
+                const int n = wrapText(kTexts[lang][id], 52, 2, out);
+                CHECK(n >= 1 && n <= 2);
+                for (int i = 0; i < n; ++i) {
+                    const size_t len = std::strlen(out[i]);
+                    CHECK(len > 0 && len < kWrapChars && validUtf8(out[i]));
+                    CHECK(textCols(out[i], len) <= 52 && out[i][0] != ' ' && out[i][len - 1] != ' ');
+                }
+            }
+    }
+    {
+        // A Japanese State line in the menu's wrap: two lines of 26 characters at most.
+        const std::string s = std::string(tx(kLangJa, kTxNotStarted)) + tx(kLangJa, kTxReasonIconBroken);
+        char out[2][kWrapChars];
+        const int n = wrapText(s.c_str(), 52, 2, out);
+        CHECK(n >= 1 && n <= 2);
+        for (int i = 0; i < n; ++i)
+            CHECK(validUtf8(out[i]) && textCols(out[i], std::strlen(out[i])) <= 52 &&
+                  std::strlen(out[i]) < kWrapChars);
+    }
 }
 
 // ---- the borrowed ground --------------------------------------------------------------------------------------------
@@ -6677,6 +7096,7 @@ int main() {
     checkSoloMarks();
     checkSoloNotice();
     checkSoloTimers();
+    checkSoloLanguage();
 
     // The game's memory: the regions found readable that the plugin keeps, how they join and which goes when all are
     // taken, the walk over regions for a read that no kept one holds, the tick's reads asking nothing once all are

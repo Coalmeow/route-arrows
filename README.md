@@ -71,13 +71,15 @@ it. Once it is open, use the keyboard or a controller.
 The menu has four tabs. **Waypoint**, **Missions** and **Races** are one for each kind of route the arrows follow:
 the route to your waypoint, a mission's route and a race's. They hold the same rows, and each kind of route has its
 own values, so the arrows on a race's route can look and behave differently from those on your waypoint's.
-**About** holds the menu key and a few facts about the plugin.
+**About** holds the Language row, the menu key and a few facts about the plugin.
 
 | | Keyboard | Controller |
 |---|---|---|
 | Change tab | Q, E | LB, RB (L1, R1) |
 | Choose a row | Up, Down | D-pad up, down |
 | Change it | Left, Right | D-pad left, right |
+| Move between About's lines | Up, Down | D-pad up, down |
+| Change the language (About tab) | Left, Right or Enter | D-pad left, right or A (Cross) |
 | Set a new menu key (About tab) | Enter | A (Cross) |
 | Close the menu | the menu key, Esc or Backspace | B (Circle) |
 
@@ -93,15 +95,23 @@ A controller works in the menu when ViceHook can read it: Xbox controllers, and 
 shows as one; under larp, also the controllers larp reads itself, PlayStation ones among them. A controller that
 ViceHook cannot read does nothing in the menu. The keyboard always works.
 
-**The About tab** shows the menu key, the plugin's version, the ViceHook it runs on, the names of its settings file
-and its log, and its home page. Its first line, **Menu Key**, changes the key that opens the menu. Press Enter (or A)
-on it, then the new key on the keyboard, with no Shift, Ctrl, Alt or Windows key held. Esc, Backspace or B leaves the
-key as it is. The menu's own keys (Q and E among them), Shift, Ctrl, Alt, the Windows keys and ViceHook's own two
-keys cannot be the menu key.
+**The About tab** shows its two lines, **Language** and **Menu Key**, then the plugin's version, the ViceHook it runs
+on, the names of its settings file and its log, and its home page. Up and Down move between the two lines.
+**Language** changes the language of the menu, the State line and the corner messages. Left and Right (or Enter) step
+through **Auto** and the thirteen interface languages of GTA VI: English, Français, Italiano, Deutsch, Español
+(España), Español (México), Português (Brasil), Русский, Polski, 日本語, 한국어, 简体中文 and 繁體中文. With Auto the
+menu follows Windows' display language, and the row shows in brackets which language that is. **Menu Key** changes
+the key that opens the menu. Press Enter (or A) on it, then the new key on the keyboard, with no Shift, Ctrl, Alt or
+Windows key held. Esc, Backspace or B leaves the key as it is. The menu's own keys (Q and E among them), Shift, Ctrl,
+Alt, the Windows keys and ViceHook's own two keys cannot be the menu key. The setting is saved in `RouteArrows.ini`
+like a row's.
 
-The values and the menu key are kept in `RouteArrows.ini`, beside `RouteArrows.asi`. In that file `Menu Key`, at the
-top, names the key, for example `Menu Key = Home`. Below it the sections `[Waypoint]`, `[Missions]` and `[Races]` each
-hold one kind of route's rows. Edit the file with the game closed, or press **Insert** after you save it.
+The values, the menu key and the language are kept in `RouteArrows.ini`, beside `RouteArrows.asi`. In that file
+`Menu Key`, at the top, names the key, for example `Menu Key = Home`, and `Language` is `auto` or one of the codes
+`en`, `fr`, `it`, `de`, `es`, `es-MX`, `pt-BR`, `ru`, `pl`, `ja`, `ko`, `zh-CN`, `zh-TW`. The menu draws its labels
+and messages in that language; the names and values in the file, and the log, stay English whichever language the
+menu is in. Below those lines the sections `[Waypoint]`, `[Missions]` and `[Races]` each hold one kind of route's
+rows. Edit the file with the game closed, or press **Insert** after you save it.
 
 | Row | Choices | Default |
 |---|---|---|
@@ -174,7 +184,12 @@ that none appears beside its end. Not yet tried in the game: the arrows leading 
 steps from one lane to the next; and the arrows staying on their own level where the route passes over or under
 itself.
 
-Also new in 0.9.1: the plugin no longer asks Windows about the game's memory before its reads on every frame. It
+The menu, the State line and the corner messages now also come in the thirteen interface languages of GTA VI, chosen
+with Language on the About tab or `Language` in `RouteArrows.ini`. The translations and the language choice are tested
+natively; not yet tried in the game, in particular Chinese, Japanese and Korean text, which the overlay's font must
+draw.
+
+New in 0.9.1: the plugin no longer asks Windows about the game's memory before its reads on every frame. It
 checks each part of that memory once and keeps the answer. Those questions are the likely cause of the large loss of
 frame rate a user on Windows reported. The change was driven with no fault, but not yet on Windows, so whether it
 ends that loss is not known. The log now says how often the plugin asked and how long that took.
@@ -240,6 +255,7 @@ it only when its SHA-256 is the one written there. It needs only Python 3.
 | `icons.inc` | The game's icon system as the plugin uses it |
 | `solo.inc` | Its side on ViceHook: the script, the menu, the keyboard and the controller, `RouteArrows.ini` |
 | `solo_core.h` | The logic of the menu and the settings, free of Windows and game calls: the rows, the ini, the menu key, the controller's buttons |
+| `solo_texts.h` | The menu's words in the thirteen interface languages of GTA VI |
 | `test_core.cpp` | Tests of `probe_core.h` and `solo_core.h` |
 | `package.py` | The release's two zips, with and without ViceHook, and their checksums |
 

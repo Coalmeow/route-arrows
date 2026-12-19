@@ -29,13 +29,14 @@ constexpr float kFooterH = 0.024f, kFooterText = 0.0125f;   // the footer, and i
 constexpr float kGap = 0.004f;                              // below the tab line, and above the footer
 constexpr float kSelectedBarW = 0.0025f, kRuleH = 0.0015f;  // the selected row's bar at its left edge; a header's rule
 // The tab line under the title bar: a button at each end naming the key or button for the tab before and the tab
-// after, and the four tabs between them, each in a fixed share of the room the buttons leave (by its name's length).
+// after, and the four tabs between them, each as wide as its name needs out of the room the buttons leave (its
+// columns, a CJK character counting two, plus a little padding), so that a longer name in another language still fits.
 constexpr float kTabH = 0.034f, kTabText = 0.017f;          // the tab line, and a tab's name's height
 constexpr float kTabButtonW = 0.020f, kTabButtonH = 0.024f; // a tab button,
 constexpr float kTabButtonText = 0.0135f;                   // ...its name's height
 constexpr float kTabEdge = 0.005f;                          // the panel's edge to a button, and a button to the tabs
 constexpr float kTabBarH = 0.003f;                          // the bar along the shown tab's foot
-constexpr float kTabShares[solo::kTabs] = {0.30f, 0.28f, 0.21f, 0.21f};
+constexpr float kTabPad = 4.f;                              // columns added to each tab's name's width
 // Segoe UI, the overlay's font: drawText's y is the top of the text box, and a capital letter's middle lies this many
 // text heights below it (Kerosene's th::CapCentre). Text is centred on its line by it.
 constexpr float kCapCentre = 0.74f;
@@ -44,17 +45,11 @@ constexpr uint32_t kPanelColour = 0x10141AE6u, kTextColour = 0xECEFF1FFu, kDimCo
 constexpr uint32_t kRouteColour = 0x22E8CDFFu, kTitleTextColour = 0x0B1F1CFFu;
 constexpr uint32_t kSelectedFill = 0x22E8CD33u, kRuleColour = 0xFFFFFF1Fu, kTabButtonFill = 0xFFFFFF24u;
 constexpr int kAlignLeft = 0, kAlignCentre = 1, kAlignRight = 2;  // drawText's
-// The header line before the first row of each section but the top's (by solo::Section), and the one before the State
-// text.
-const char* const kSectionNames[] = {nullptr, "Look", "Where", "When"};
-const char* const kStateHeader = "State";
-// While the menu asks for its new key the Menu Key line says so in place of the key.
-const char* const kAskText = "Press a key";
 // The About tab's lines under its header, label and value: the plugin's version, the ViceHook it runs on, and where its
-// settings, its log and its home are. The first two values are filled in as the tab is drawn (drawAbout).
+// settings, its log and its home are. The first two values are filled in as the tab is drawn (drawAbout). The section
+// headers, the State header, the Language and Menu Key rows, the About labels and the hook's format are in solo_texts.h,
+// in the menu's language.
 constexpr int kAboutLines = 5;
-const char* const kAboutLabels[kAboutLines] = {"Version", "Runs on", "Settings", "Log", "Home"};
-const char* const kHookText = "ViceHook %u.%u.%u";  // getHookVersion's 0xMMmmpp as three numbers
 const char* const kHome = "github.com/SpysyWeeb/route-arrows";
 
 // ---- state ----------------------------------------------------------------------------------------------------------
@@ -99,23 +94,26 @@ unsigned g_padHeld = 0;     // the eight buttons down in this frame (PadButton b
 bool g_padLast = false;     // the open menu's last press was the pad's: the menu names its buttons
 int g_padKind = 0;          // getPadKind's answer at that press; 0 where this ViceHook has no getPadKind
 bool g_padSaid = false;     // the log has said in this load that a pad's press reached the menu
+// The menu's language: Windows' display language, asked once at the start (GetUserDefaultUILanguage, mapped by
+// solo::langFromLangId), and the one in effect (solo::langInEffect: the ini's Language setting, or that one for Auto).
+// The ini, the log and the banner stay English.
+int g_systemLang = solo::kLangEn;
 // The notice to players who also run Kerosene: whether Kerosene.asi lies beside RouteArrows.asi (looked for once, at
 // the start), what the start decided (solo::noclipNotice), and the ini's Kerosene Notice Shown, which the file is
 // written with.
 bool g_keroseneBeside = false;
 solo::Notice g_notice = solo::Notice::None;
 bool g_noticeShown = false;
-// Its line in the log, at every start it applies to, and its corner message, shown once ever.
+// Its line in the log, at every start it applies to (English, as the log is); its corner message is kTxNoticeKerosene,
+// shown once ever.
 const char* const kNoticeLog = "Kerosene.asi is beside RouteArrows.asi, and F11 is Kerosene's Noclip key too unless it "
                                "was changed there (Settings > Hotkeys) or here (Menu Key, in the menu or in "
                                "RouteArrows.ini)";
-const char* const kNoticeMessage = "Route Arrows: F11 is also Kerosene's Noclip key. Change it in Kerosene (Settings > "
-                                   "Hotkeys), or change Menu Key in the Route Arrows menu.";
 // The guard: the faults counted; whether it stopped the plugin for this load, what its corner message says, and when
 // that was last shown.
 solo::Faults g_faults;
 bool g_soloStopped = false;
-char g_stoppedText[192];
+char g_stoppedText[256];
 double g_stoppedSaidAt = 0;
 constexpr double kStoppedSayEvery = 5.0;  // seconds: a press of the menu key shows the stop's message again this often
 // Said once per load: the tick's corner message (ready, or the guards failed), and that the ini could not be written.
@@ -256,7 +254,7 @@ IniFile readIni(solo::Ini* ini) {
 // beside the .asi. C runtime and kernel file calls only, so that DllMain may run it at an unload. One log line either
 // way, naming the step that failed.
 bool writeIni() {
-    const std::string text = solo::formatIni(g_menu.pos, g_keyWanted, g_noticeShown);
+    const std::string text = solo::formatIni(g_menu.pos, g_keyWanted, g_noticeShown, g_menu.language);
     wchar_t ini[kPathMost], temp[kPathMost];
     const char* step = "open";
     DWORD error = ERROR_PATH_NOT_FOUND;
@@ -291,7 +289,7 @@ void saveNow(bool say) {
     g_unsaved = false;
     if (writeIni() || !say || g_writeFailSaid) return;
     g_writeFailSaid = true;
-    showNotification("Route Arrows: RouteArrows.ini could not be written; changes hold until the game closes");
+    showNotification(solo::tx(g_lang, solo::kTxSaveFail));
 }
 
 // ---- the pad --------------------------------------------------------------------------------------------------------
@@ -373,7 +371,7 @@ float textY(float top, float h, float size) { return top + h / 2 - kCapCentre * 
 // The header line before a row, or null: before the first row of each section but the top's.
 const char* headerBefore(int row) {
     if (row == 0 || solo::kRows[row].section == solo::kRows[row - 1].section) return nullptr;
-    return kSectionNames[solo::kRows[row].section];
+    return solo::sectionText(g_lang, solo::kRows[row].section);
 }
 
 // The body's height, the same on every tab so that the panel never changes size: an arrow tab's rows with their
@@ -414,14 +412,20 @@ void drawTabLine(float top, int shown, const solo::MenuNames& names) {
                  kTabButtonText, kTextColour, kAlignCentre);
     }
     const float room = kPanelWidth - 2 * (2 * kTabEdge + kTabButtonW);
+    float weights[solo::kTabs], total = 0.f;
+    for (int t = 0; t < solo::kTabs; ++t) {
+        const char* name = solo::tabText(g_lang, t);
+        weights[t] = float(solo::textCols(name, std::strlen(name))) + kTabPad;
+        total += weights[t];
+    }
     float x = kPanelLeft + 2 * kTabEdge + kTabButtonW;
     for (int t = 0; t < solo::kTabs; ++t) {
-        const float cell = room * kTabShares[t];
+        const float cell = total > 0.f ? room * weights[t] / total : room / solo::kTabs;
         if (t == shown) {
             drawRect(x, top, cell, kTabH, kSelectedFill);
             drawRect(x, top + kTabH - kTabBarH, cell, kTabBarH, kRouteColour);
         }
-        drawText(solo::tabName(t), x + cell / 2, textY(top, kTabH, kTabText), kTabText,
+        drawText(solo::tabText(g_lang, t), x + cell / 2, textY(top, kTabH, kTabText), kTabText,
                  t == shown ? kTextColour : kDimColour, kAlignCentre);
         x += cell;
     }
@@ -435,9 +439,9 @@ void drawRow(int kind, int row, float top, bool selected) {
     const float y = textY(top, kRowH, kRowText);
     const int pos = g_menu.pos[kind][row];
     if (selected) drawSelection(top);
-    drawText(solo::kRows[row].label, kPanelLeft + kPadX, y, kRowText, kTextColour, kAlignLeft);
-    char value[48], shown[56];
-    solo::shownText(row, pos, value, sizeof value);
+    drawText(solo::rowText(g_lang, row), kPanelLeft + kPadX, y, kRowText, kTextColour, kAlignLeft);
+    char value[48], shown[64];
+    solo::shownTextLang(g_lang, row, pos, value, sizeof value);
     uint32_t colour = kTextColour;
     const char* text = value;
     if (solo::kRows[row].kind == solo::kSwitch) {
@@ -461,27 +465,49 @@ void drawRows(int kind, float top) {
     }
 }
 
-// The About tab's body: the Menu Key line, always the selected one, with the menu key at the right edge, or, while the
-// menu asks for the new one, what to do, in Route's colour; the header About; and its lines, each label dim at the left
-// and its value at the right edge. The rest of the body stays empty.
+// The About tab's body: the Language line and the Menu Key line, one of them selected (g_menu.aboutCursor), the
+// selected line with the fill and the bar and, for Language, its value between brackets; the Menu Key line shows the
+// menu key at the right edge, or, while the menu asks for the new one, what to do, in Route's colour; then the header
+// About and its lines, each label dim at the left and its value at the right edge. The rest of the body stays empty.
 void drawAbout(float top) {
     const float left = kPanelLeft + kPadX, right = kPanelLeft + kPanelWidth - kPadX;
-    drawSelection(top);
-    char key[16];
-    solo::keyShown(g_menuKey, key, sizeof key);
-    drawText(solo::kMenuKeyLabel, left, textY(top, kRowH, kRowText), kRowText, kTextColour, kAlignLeft);
-    drawText(g_menu.asking ? kAskText : key, right, textY(top, kRowH, kRowText), kRowText,
-             g_menu.asking ? kRouteColour : kTextColour, kAlignRight);
-    top += kRowH;
-    drawHeader(solo::kAboutName, top);
+    const int cursor = g_menu.aboutCursor >= 0 && g_menu.aboutCursor < solo::kAboutRows ? g_menu.aboutCursor
+                                                                                        : solo::kAboutLanguage;
+    {
+        const bool selected = cursor == solo::kAboutLanguage;
+        const float y = textY(top, kRowH, kRowText);
+        if (selected) drawSelection(top);
+        char language[64], shown[72];
+        solo::languageShown(g_menu.language, g_systemLang, g_lang, language, sizeof language);
+        if (selected) snprintf(shown, sizeof shown, "< %s >", language);
+        drawText(solo::tx(g_lang, solo::kTxLanguage), left, y, kRowText, kTextColour, kAlignLeft);
+        drawText(selected ? shown : language, right, y, kRowText, kTextColour, kAlignRight);
+        top += kRowH;
+    }
+    {
+        const bool selected = cursor == solo::kAboutMenuKey;
+        const float y = textY(top, kRowH, kRowText);
+        if (selected) drawSelection(top);
+        char key[16];
+        solo::keyShown(g_menuKey, key, sizeof key);
+        drawText(solo::tx(g_lang, solo::kTxMenuKey), left, y, kRowText, kTextColour, kAlignLeft);
+        drawText(g_menu.asking ? solo::tx(g_lang, solo::kTxPressAKey) : key, right, y, kRowText,
+                 g_menu.asking ? kRouteColour : kTextColour, kAlignRight);
+        top += kRowH;
+    }
+    drawHeader(solo::tx(g_lang, solo::kTxTabAbout), top);
     top += kHeaderH;
     const uint32_t v = getHookVersion();
     char hook[32];
-    snprintf(hook, sizeof hook, kHookText, (v >> 16) & 0xFFu, (v >> 8) & 0xFFu, v & 0xFFu);
+    snprintf(hook, sizeof hook, solo::tx(g_lang, solo::kTxHookFormat), (v >> 16) & 0xFFu, (v >> 8) & 0xFFu, v & 0xFFu);
+    const char* const labels[kAboutLines] = {solo::tx(g_lang, solo::kTxVersion), solo::tx(g_lang, solo::kTxRunsOn),
+                                             solo::tx(g_lang, solo::kTxSettingsLabel),
+                                             solo::tx(g_lang, solo::kTxLogLabel),
+                                             solo::tx(g_lang, solo::kTxHomeLabel)};
     const char* const values[kAboutLines] = {kVersion, hook, "RouteArrows.ini", "RouteArrows.log", kHome};
     for (int i = 0; i < kAboutLines; ++i) {
         const float y = textY(top, kRowH, kRowText);
-        drawText(kAboutLabels[i], left, y, kRowText, kDimColour, kAlignLeft);
+        drawText(labels[i], left, y, kRowText, kDimColour, kAlignLeft);
         drawText(values[i], right, y, kRowText, kTextColour, kAlignRight);
         top += kRowH;
     }
@@ -494,7 +520,7 @@ void drawMenu() {
     const float left = kPanelLeft + kPadX;
     const int tab = g_menu.tab >= 0 && g_menu.tab < solo::kTabs ? g_menu.tab : 0;
     const solo::MenuNames names =
-        solo::menuNames(solo::inputUsed(g_padLast, g_padKind), tab == solo::kTabAbout, g_menu.asking);
+        solo::menuNames(solo::inputUsed(g_padLast, g_padKind), tab == solo::kTabAbout, g_menu.asking, g_lang);
     float y = kPanelTop;
     drawRect(kPanelLeft, y, kPanelWidth, panelHeight(), kPanelColour);
     drawRect(kPanelLeft, y, kPanelWidth, kTitleH, kRouteColour);
@@ -505,17 +531,17 @@ void drawMenu() {
     if (tab == solo::kTabAbout) drawAbout(y);
     else drawRows(tab, y);
     y += bodyHeight();
-    drawHeader(kStateHeader, y);
+    drawHeader(solo::tx(g_lang, solo::kTxState), y);
     y += kHeaderH;
     char state[256], lines[kStateLines][solo::kWrapChars];
-    stateText(state, sizeof state);
+    stateText(state, sizeof state, g_lang);
     const int n = solo::wrapText(state, kStateChars, kStateLines, lines);
     for (int i = 0; i < n; ++i) {
         const float top = y + float(i) * kStateH;
         drawText(lines[i], left, textY(top, kStateH, kSmallText), kSmallText, kTextColour, kAlignLeft);
     }
     y += kStateLines * kStateH + kGap;
-    char key[16], footer[96];
+    char key[16], footer[256];
     solo::keyShown(g_menuKey, key, sizeof key);
     snprintf(footer, sizeof footer, names.bottom, key);
     drawText(footer, left, textY(y, kFooterH, kFooterText), kFooterText, kDimColour, kAlignLeft);
@@ -540,6 +566,17 @@ void menuKeyChanged(int vk, double now) {
     plog("menu key: %s (changed in the menu)", key);
 }
 
+// The About tab's Language row changed: the menu speaks the new language from this frame on, and the ini is due to be
+// written. The log stays English: its line is the setting's code, as the ini writes it.
+void languageChanged(double now) {
+    g_lang = solo::langInEffect(g_menu.language, g_systemLang);
+    g_unsaved = true;
+    g_changedAt = now;
+    char code[16];
+    solo::languageCode(g_menu.language, code, sizeof code);
+    plog("language: %s", code);
+}
+
 // Keys: the keyboard's presses since the last frame are taken and every one forgotten, so that a key pressed while the
 // menu was closed never acts later. The pad is looked at only while the menu is open, or while B, which closed it, is
 // still kept from the game: with the menu closed a frame costs what it did before the controller. The menu key opens
@@ -553,7 +590,8 @@ void menuKeyChanged(int vk, double now) {
 // none of that acts: Esc, Backspace or B gives the question up, and a key that can be the menu key, pressed with no
 // modifier held (solo::askedKey), answers it; the menu stays open either way, with every hold forgotten. A press of the
 // pad's in the open menu makes it the input the menu names, asking ViceHook what kind of pad it is; a key's makes it
-// the keyboard again.
+// the keyboard again. On About, Up and Down move between Language and Menu Key, Left and Right (or Enter) step the
+// language round, and the change is saved like a row's.
 void keysPiece() {
     const double now = nowSec();
     const bool menuKey = g_menuKey && g_keyHit[g_menuKey], esc = g_keyHit[solo::kKeyEsc],
@@ -615,10 +653,12 @@ void keysPiece() {
             continue;
         const solo::MenuChange c = solo::menuStep(g_menu, kNavSteps[i]);
         if (c.row >= 0) rowChanged(c.kind, c.row, now);
+        else if (c.language) languageChanged(now);
     }
     if (!enter && !padBit(pad, solo::kPadA)) return;
     const solo::MenuChange c = solo::menuStep(g_menu, solo::kNavEnter);
     if (c.row >= 0) rowChanged(c.kind, c.row, now);
+    else if (c.language) languageChanged(now);
 }
 
 // Tick: onTick. Then, once per load, the corner message: the guards failed, or, when the game first holds our chevron
@@ -629,22 +669,23 @@ void keysPiece() {
 void tickPiece() {
     onTick();
     if (g_soloSaid) return;
-    char text[192], key[16];
+    char text[256], key[16];
     if (g_guard < 0) {
-        snprintf(text, sizeof text, "Route Arrows %s is off: %s (see RouteArrows.log)", kVersion, g_blockReason);
+        snprintf(text, sizeof text, solo::tx(g_lang, solo::kTxOffReason), kVersion,
+                 reasonText(g_blockReason, g_lang));
     } else if (!g_iconsSeen) {
         return;
     } else if (!g_menuKey) {
-        snprintf(text, sizeof text, "Route Arrows %s: no menu key (see RouteArrows.ini)", kVersion);
+        snprintf(text, sizeof text, solo::tx(g_lang, solo::kTxNoMenuKey), kVersion);
     } else {
         solo::keyShown(g_menuKey, key, sizeof key);
-        snprintf(text, sizeof text, "Route Arrows %s: %s opens its menu%s", kVersion, key,
-                 solo::anyArrowsOn(g_sets) ? "" : " (arrows are switched off)");
+        snprintf(text, sizeof text, solo::tx(g_lang, solo::kTxReady), kVersion, key,
+                 solo::anyArrowsOn(g_sets) ? "" : solo::tx(g_lang, solo::kTxReadyNoArrows));
     }
     showNotification(text);
     g_soloSaid = true;
     if (g_notice != solo::Notice::Show) return;
-    showNotification(kNoticeMessage);
+    showNotification(solo::tx(g_lang, solo::kTxNoticeKerosene));
     g_noticeShown = true;
     g_unsaved = true;
     g_changedAt = nowSec();
@@ -679,6 +720,9 @@ void soloStart() {
     std::memcpy(g_menu.pos, ini.pos, sizeof g_menu.pos);
     g_keyWanted = ini.menuKey;
     g_noticeShown = ini.noticeShown;
+    g_menu.language = ini.language;
+    g_systemLang = solo::langFromLangId(GetUserDefaultUILanguage());
+    g_lang = solo::langInEffect(g_menu.language, g_systemLang);
     wchar_t path[kPathMost];
     char where[512] = "RouteArrows.ini";
     if (soloPath(kIniName, path)) utf8Of(path, where, int(sizeof where));
@@ -686,6 +730,11 @@ void soloStart() {
     else if (found == IniFile::Missing) plog("settings %s: not there, written with the defaults", where);
     else plog("settings %s: could not be read, the defaults are used", where);
     for (const std::string& note : ini.notes) plog("RouteArrows.ini: %s", note.c_str());
+    {
+        char chosen[16];
+        solo::languageCode(g_menu.language, chosen, sizeof chosen);
+        plog("language: %s (Windows: %s), menu in %s", chosen, solo::kLangCodes[g_systemLang], solo::kLangCodes[g_lang]);
+    }
     if (found == IniFile::Missing) saveNow(true);
 
     for (int k = 0; k < solo::kRouteKinds; ++k)
@@ -739,16 +788,11 @@ void soloFaultStop(bool atStart) {
     if (g_unsaved) saveNow(true);
     if (atStart) {
         plog("a fault at the start: stopped until the plugins are reloaded or the game restarts");
-        snprintf(g_stoppedText, sizeof g_stoppedText,
-                 "Route Arrows stopped after a fault at its start (see RouteArrows.log). Reload the plugins or restart "
-                 "the game to start it again.");
+        snprintf(g_stoppedText, sizeof g_stoppedText, "%s", solo::tx(g_lang, solo::kTxStoppedStart));
     } else {
         plog("%d faults in %.0f s: stopped until the plugins are reloaded or the game restarts", solo::kFaultLimit,
              solo::kFaultWindow);
-        snprintf(g_stoppedText, sizeof g_stoppedText,
-                 "Route Arrows stopped after %d faults (see RouteArrows.log). Reload the plugins or restart the game "
-                 "to start it again.",
-                 solo::kFaultLimit);
+        snprintf(g_stoppedText, sizeof g_stoppedText, solo::tx(g_lang, solo::kTxStoppedFaults), solo::kFaultLimit);
     }
     showNotification(g_stoppedText);
     g_stoppedSaidAt = nowSec();

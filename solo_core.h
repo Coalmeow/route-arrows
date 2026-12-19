@@ -5,6 +5,7 @@
 // keys, the guard and the saving. So they can be tested natively. Plain C++17.
 #pragma once
 #include "probe_core.h"
+#include "solo_texts.h"
 
 #include <algorithm>
 #include <cmath>
@@ -130,6 +131,92 @@ inline bool sameText(const char* a, size_t n, const char* b) {
     for (size_t i = 0; i < n; ++i)
         if (!b[i] || lowerAscii(a[i]) != lowerAscii(b[i])) return false;
     return !b[n];
+}
+
+// ---- the language -------------------------------------------------------------------------------------------------------
+// The Language row and RouteArrows.ini's Language setting: auto (Windows' display language), or one of the languages of
+// GTA VI's interface (kTexts, solo_texts.h), in any case. The choices count Auto first, then Lang's order.
+constexpr int kLangAuto = 0, kLangChoices = kLangCount + 1;
+
+// The language a code names, any case ("fr", "es-MX", "zh-TW"); false for none, *lang then English.
+inline bool langFromCodeN(const char* s, size_t n, int* lang) {
+    *lang = kLangEn;
+    for (int i = 0; i < kLangCount; ++i)
+        if (sameText(s, n, kLangCodes[i])) {
+            *lang = i;
+            return true;
+        }
+    return false;
+}
+
+// The language a Windows language id (a LANGID: the primary language, and the sublanguage in its high bits) names: the
+// interface languages of GTA VI; Spanish is Spain's for its traditional and modern sort orders and Mexico's for the rest
+// of Spanish America, Chinese is Traditional for Taiwan, Hong Kong and Macau and Simplified for the rest, Portuguese is
+// Brazil's, and any other language is English.
+inline int langFromLangId(unsigned langId) {
+    switch (langId & 0x3FFu) {
+    case 0x09: return kLangEn;   // LANG_ENGLISH
+    case 0x0C: return kLangFr;   // LANG_FRENCH
+    case 0x10: return kLangIt;   // LANG_ITALIAN
+    case 0x07: return kLangDe;   // LANG_GERMAN
+    case 0x0A: {                 // LANG_SPANISH: sublanguage 1 traditional, 3 modern (both Spain), others Spanish America
+        const unsigned sub = (langId >> 10) & 0x3Fu;
+        return sub == 0x01u || sub == 0x03u ? kLangEs : kLangEsMx;
+    }
+    case 0x16: return kLangPtBr;  // LANG_PORTUGUESE
+    case 0x19: return kLangRu;    // LANG_RUSSIAN
+    case 0x15: return kLangPl;    // LANG_POLISH
+    case 0x11: return kLangJa;    // LANG_JAPANESE
+    case 0x12: return kLangKo;    // LANG_KOREAN
+    case 0x04: {                  // LANG_CHINESE: sublanguage 1 Traditional, 3 Hong Kong, 5 Macau; 2 Simplified, 4 Singapore
+        const unsigned sub = (langId >> 10) & 0x3Fu;
+        return sub == 0x01u || sub == 0x03u || sub == 0x05u ? kLangZhTw : kLangZhCn;
+    }
+    default: return kLangEn;
+    }
+}
+
+// The language in effect: the choice's own; for Auto the system's, given; English for a choice out of range.
+inline int langInEffect(int choice, int systemLang) {
+    const int system = systemLang >= 0 && systemLang < kLangCount ? systemLang : kLangEn;
+    if (choice == kLangAuto) return system;
+    if (choice > 0 && choice <= kLangCount) return choice - 1;
+    return kLangEn;
+}
+
+// The Language row's setting as RouteArrows.ini holds it: auto, or a language's code, any case; false for anything else,
+// *choice then auto. A code of a language the menu has not (a region's variant such as es-AR) is none.
+inline bool parseLanguageN(const char* s, size_t n, int* choice) {
+    *choice = kLangAuto;
+    if (sameText(s, n, "auto")) return true;
+    int lang = kLangEn;
+    if (!langFromCodeN(s, n, &lang)) return false;
+    *choice = lang + 1;
+    return true;
+}
+inline bool parseLanguage(const char* text, int* choice) {
+    if (text) return parseLanguageN(text, std::strlen(text), choice);
+    *choice = kLangAuto;
+    return false;
+}
+
+// A language choice as RouteArrows.ini writes it: auto, or the language's code.
+inline void languageCode(int choice, char* out, size_t cap) {
+    if (!cap) return;
+    if (choice <= kLangAuto || choice > kLangCount) snprintf(out, cap, "auto");
+    else snprintf(out, cap, "%s", kLangCodes[choice - 1]);
+}
+
+// The Language row's value as the menu shows it: the language's own name, and for Auto the word Auto and, in brackets,
+// the language Windows' display language chose.
+inline void languageShown(int choice, int systemLang, int uiLang, char* out, size_t cap) {
+    if (!cap) return;
+    if (choice >= 1 && choice <= kLangCount) {
+        snprintf(out, cap, "%s", kLangNames[choice - 1]);
+    } else {
+        const int found = langInEffect(kLangAuto, systemLang);
+        snprintf(out, cap, "%s (%s)", tx(uiLang, kTxAuto), kLangNames[found]);
+    }
 }
 
 inline bool rowValid(int row) { return row >= 0 && row < kRowCount; }
@@ -284,17 +371,23 @@ inline bool anyArrowsOn(const Settings sets[kRouteKinds]) {
 enum Nav { kNavUp, kNavDown, kNavLeft, kNavRight, kNavEnter, kNavTabBefore, kNavTabAfter };
 constexpr int kTabAbout = kRouteKinds, kTabs = kRouteKinds + 1;
 inline const char* const kAboutName = "About";
-// The menu: open or not, the tab shown (it opens on the one it showed last), the arrow tabs' selected row, each
-// kind's positions, and whether it asks for its new key.
+// About's two lines, top to bottom: Language, which Left and Right (or Enter) step round kLangChoices; then Menu Key,
+// which Enter makes the menu ask for.
+enum AboutRow { kAboutLanguage, kAboutMenuKey, kAboutRows };
+// The menu: open or not, the tab shown (it opens on the one it showed last), the arrow tabs' selected row, the
+// Language row's choice (kLangAuto first), About's selected line, each kind's positions, and whether it asks for its
+// new key.
 struct Menu {
     bool open = false;
     int tab = kRouteWaypoint;
     int cursor = 0;
+    int language = kLangAuto;
+    int aboutCursor = kAboutLanguage;
     int pos[kRouteKinds][kRowCount];
     bool asking = false;
 };
-// What a step changed: one kind's row, or nothing (row -1).
-struct MenuChange { int kind = -1, row = -1; };
+// What a step changed: one kind's row, the Language (language true), or nothing (row -1).
+struct MenuChange { int kind = -1, row = -1; bool language = false; };
 
 // A tab's name, as the tab line shows it; "" for a tab that is none.
 inline const char* tabName(int tab) {
@@ -311,8 +404,24 @@ inline MenuChange menuStep(Menu& m, Nav key) {
         return {};
     }
     if (m.tab == kTabAbout) {
-        m.asking = key == kNavEnter;
-        return {};
+        if (m.aboutCursor < 0 || m.aboutCursor >= kAboutRows) m.aboutCursor = kAboutLanguage;
+        if (key == kNavUp || key == kNavDown) {
+            m.aboutCursor = (m.aboutCursor + (key == kNavUp ? kAboutRows - 1 : 1)) % kAboutRows;
+            return {};
+        }
+        if (m.aboutCursor == kAboutMenuKey) {
+            m.asking = key == kNavEnter;
+            return {};
+        }
+        const int was = m.language > kLangAuto && m.language <= kLangCount ? m.language : kLangAuto;
+        int now = was;
+        if (key == kNavLeft) now = (was + kLangChoices - 1) % kLangChoices;
+        else if (key == kNavRight || key == kNavEnter) now = (was + 1) % kLangChoices;
+        if (now == was) return {};
+        m.language = now;
+        MenuChange change;
+        change.language = true;
+        return change;
     }
     if (m.cursor < 0 || m.cursor >= kRowCount) m.cursor = 0;
     if (key == kNavUp || key == kNavDown) {
@@ -497,6 +606,49 @@ inline unsigned padPresses(PadWatch& w, bool seen, unsigned held) {
 }
 
 // ---- what the menu names --------------------------------------------------------------------------------------------
+// ---- the menu's words, in a language -----------------------------------------------------------------------------------
+// The same labels and values as tabName, kRows' labels, optionLabel and shownText, in the language the menu is in
+// (solo_texts.h); the ones above stay English, as RouteArrows.ini, its notes and the log use them.
+inline const char* tabText(int lang, int tab) {
+    if (kindValid(tab)) return tx(lang, kTxTabWaypoint + tab);
+    return tab == kTabAbout ? tx(lang, kTxTabAbout) : "";
+}
+inline const char* rowText(int lang, int row) {
+    static_assert(kRowFadeStopped - kRowArrows == kTxRowFadeStopped - kTxRowArrows, "the rows and their texts in order");
+    return rowValid(row) ? tx(lang, kTxRowArrows + row) : "";
+}
+inline const char* sectionText(int lang, int section) {
+    switch (section) {
+    case kSecLook: return tx(lang, kTxSecLook);
+    case kSecWhere: return tx(lang, kTxSecWhere);
+    case kSecWhen: return tx(lang, kTxSecWhen);
+    default: return nullptr;
+    }
+}
+// A list's choice or a switch's position, in the language; "" for a number or a position out of range.
+inline const char* optionText(int lang, int row, int pos) {
+    if (!rowValid(row) || pos < 0 || pos >= kRows[row].count) return "";
+    switch (row) {
+    case kRowColour: return tx(lang, kTxColourRoute + pos);
+    case kRowPulse: return tx(lang, pos == kPulseOff ? kTxOff : pos == kPulseMatch ? kTxPulseMatch : kTxPulseConstant);
+    case kRowLane: return tx(lang, kTxLaneNudge + pos);
+    default: return kRows[row].kind == kSwitch ? tx(lang, pos ? kTxOn : kTxOff) : "";
+    }
+}
+// A row's value as the menu shows it in the language: the number as valueText writes it, or optionText; and the unit.
+inline void shownTextLang(int lang, int row, int pos, char* out, size_t cap) {
+    if (!cap) return;
+    if (!rowValid(row)) {
+        out[0] = 0;
+        return;
+    }
+    pos = rowPosition(row, pos);
+    if (kRows[row].kind == kNumber) snprintf(out, cap, "%.*f", kRows[row].decimals, rowNumber(row, pos));
+    else snprintf(out, cap, "%s", optionText(lang, row, pos));
+    const size_t n = std::strlen(out);
+    snprintf(out + n, cap - n, "%s", kRows[row].unit);
+}
+
 // The input used last in the open menu, whose keys or buttons the menu names: the keyboard until a press of the pad's
 // reaches the open menu, and again after a key's; then the pad, a PlayStation pad's names when getPadKind says it is
 // one, an Xbox pad's for any other pad and where ViceHook cannot say.
@@ -523,9 +675,13 @@ inline const InputTexts kInputTexts[kInputs] = {
 // The two tab buttons' names and the bottom line (a format for the menu key's name) for the input used last, on About
 // or an arrow tab, the menu asking or not. An input that is none is taken for the keyboard.
 struct MenuNames { const char* before; const char* after; const char* bottom; };
-inline MenuNames menuNames(Input input, bool about, bool asking) {
-    const InputTexts& t = kInputTexts[input >= 0 && input < kInputs ? input : kInputKeyboard];
-    return {t.before, t.after, asking ? t.asking : about ? t.about : t.arrows};
+// The bottom line in the language (English unless one is given), from solo_texts.h: the keyboard's three, then the
+// Xbox pad's and the PlayStation pad's, each arrows, about and asking in that order (kTextId's).
+inline MenuNames menuNames(Input input, bool about, bool asking, int lang = kLangEn) {
+    const int i = input >= 0 && input < kInputs ? input : kInputKeyboard;
+    const InputTexts& t = kInputTexts[i];
+    const int first = kTxKeyArrows + i * 3;
+    return {t.before, t.after, tx(lang, first + (asking ? 2 : about ? 1 : 0))};
 }
 
 // ---- the notice ---------------------------------------------------------------------------------------------------------
@@ -543,20 +699,22 @@ inline Notice noclipNotice(bool keroseneBeside, int menuKey, bool shownBefore, b
 }
 
 // ---- the ini ------------------------------------------------------------------------------------------------------------
-// RouteArrows.ini: plain ASCII text, one "key = value" a line, the keys the rows' labels, Menu Key and the notice's;
-// Menu Key and the notice at the top, then a section for each kind of route, under its header, with that kind's rows.
+// RouteArrows.ini: plain ASCII text, one "key = value" a line, the keys the rows' labels, Menu Key, the notice's and
+// Language; Menu Key, Language and the notice at the top, then a section for each kind of route, under its header, with
+// that kind's rows. The menu may draw in another language, but the file and the log stay English.
 // Notes on what was wrong in it go to the log: at most kNotesMost, and then one line that says more were wrong; a line
 // of the file is quoted in a note up to kQuoteMost characters.
 constexpr const char* kMenuKeyLabel = "Menu Key";
+constexpr const char* kLanguageLabel = "Language";
 constexpr const char* kNoticeLabel = "Kerosene Notice Shown";
 constexpr int kNotesMost = 12;
 constexpr size_t kQuoteMost = 40;
-struct Ini { int pos[kRouteKinds][kRowCount]; int menuKey = kMenuKeyDefault; bool noticeShown = false; int found = 0;
-             std::vector<std::string> notes; };
-// The settings a key names, as settingNamed numbers them: the rows by their RowId, then Menu Key and the notice.
-constexpr int kSettingMenuKey = kRowCount, kSettingNotice = kRowCount + 1;
-// The settings the file holds: each kind's rows, Menu Key and the notice.
-constexpr int kIniSettings = kRouteKinds * kRowCount + 2;
+struct Ini { int pos[kRouteKinds][kRowCount]; int menuKey = kMenuKeyDefault; int language = kLangAuto;
+             bool noticeShown = false; int found = 0; std::vector<std::string> notes; };
+// The settings a key names, as settingNamed numbers them: the rows by their RowId, then Menu Key, the notice and Language.
+constexpr int kSettingMenuKey = kRowCount, kSettingNotice = kRowCount + 1, kSettingLanguage = kRowCount + 2;
+// The settings the file holds: each kind's rows, Menu Key, the notice and Language.
+constexpr int kIniSettings = kRouteKinds * kRowCount + 3;
 
 // The fixed text at the file's top, and above Menu Key: line by line, "" a blank one.
 inline const char* const kIniHead[] = {
@@ -568,8 +726,14 @@ inline const char* const kIniHead[] = {
     "; The key that opens and closes the menu: F1 to F12, Insert, Delete, Home, End, PageUp, PageDown, Pause, ScrollLock,",
     "; or another key's code such as 0x4B (K). Only the keyboard opens the menu; a controller works inside it.",
 };
-// The fixed text above the notice's line, under Menu Key's, in the same way. It is not a row: the menu has no place for
-// it.
+// The fixed text above Language's line, under Menu Key's, in the same way.
+inline const char* const kIniLang[] = {
+    "",
+    "; The menu's language: auto (Windows' display language), or a code:",
+    "; en, fr, it, de, es, es-MX, pt-BR, ru, pl, ja, ko, zh-CN, zh-TW.",
+};
+// The fixed text above the notice's line, under Language's line, in the same way. It is not a row: the menu has no place
+// for it.
 inline const char* const kIniNotice[] = {
     "",
     "; Only for players who also use Kerosene, whose Noclip key is F11 too. Route Arrows says so once, in a corner message,",
@@ -612,6 +776,7 @@ inline void addNote(Ini& ini, const char* text) {
 inline int settingNamed(const char* s, size_t n) {
     if (sameText(s, n, kMenuKeyLabel)) return kSettingMenuKey;
     if (sameText(s, n, kNoticeLabel)) return kSettingNotice;
+    if (sameText(s, n, kLanguageLabel)) return kSettingLanguage;
     for (int r = 0; r < kRowCount; ++r)
         if (sameText(s, n, kRows[r].label)) return r;
     return -1;
@@ -655,7 +820,7 @@ inline Ini parseIni(const char* text, size_t n) {
     defaultPositions(ini.pos);
     // By setting: its deciding line was read rightly.
     bool rowRight[kRouteKinds][kRowCount] = {};
-    bool keyRight = false, noticeRight = false;
+    bool keyRight = false, noticeRight = false, languageRight = false;
     int kind = -1;          // the section the lines are in: a kind, or -1 before the first header
     bool skipped = false;   // the lines are in a section that is none of the kinds'
     static const char kBom[] = "\xEF\xBB\xBF";
@@ -718,6 +883,15 @@ inline Ini parseIni(const char* text, size_t n) {
             }
             continue;
         }
+        if (which == kSettingLanguage) {
+            languageRight = parseLanguageN(text + vb, ve - vb, &ini.language);
+            if (!languageRight) {
+                snprintf(note, sizeof note, "line %d: %s = \"%s\" is not auto or a language code: auto is used", line,
+                         kLanguageLabel, quoted);
+                addNote(ini, note);
+            }
+            continue;
+        }
         if (kind < 0) {
             quoteText(text + kb, ke - kb, quoted, sizeof quoted);
             snprintf(note, sizeof note, "line %d: \"%s\" belongs under %s, %s or %s", line, quoted,
@@ -742,22 +916,26 @@ inline Ini parseIni(const char* text, size_t n) {
                      quoted, shown);
         addNote(ini, note);
     }
-    ini.found = int(keyRight) + int(noticeRight);
+    ini.found = int(keyRight) + int(noticeRight) + int(languageRight);
     for (const auto& rights : rowRight) ini.found += int(std::count(std::begin(rights), std::end(rights), true));
     return ini;
 }
 
-// The whole file: kIniHead, Menu Key (the key's name; F11's for a code keyUsable refuses), kIniNotice and the notice's
-// line, kIniKinds; then each kind's section, a blank line between two: its header and its rows' lines, the first
-// kind's each under its note with a blank line before the first row of each of the menu's sections but the top's, the
-// others' under kIniSameAs alone. ASCII, lines ending CR LF.
-inline std::string formatIni(const int pos[kRouteKinds][kRowCount], int menuKey, bool noticeShown) {
+// The whole file: kIniHead, Menu Key (the key's name; F11's for a code keyUsable refuses), kIniLang and Language's line
+// (auto or a code), kIniNotice and the notice's line, kIniKinds; then each kind's section, a blank line between two:
+// its header and its rows' lines, the first kind's each under its note with a blank line before the first row of each
+// of the menu's sections but the top's, the others' under kIniSameAs alone. ASCII, lines ending CR LF.
+inline std::string formatIni(const int pos[kRouteKinds][kRowCount], int menuKey, bool noticeShown,
+                             int language = kLangAuto) {
     static const char kEnd[] = "\r\n";
     std::string s;
     char value[32];
     for (const char* line : kIniHead) s.append(line).append(kEnd);
     keyName(keyUsable(menuKey) ? menuKey : kMenuKeyDefault, value, sizeof value);
     s.append(kMenuKeyLabel).append(" = ").append(value).append(kEnd);
+    for (const char* line : kIniLang) s.append(line).append(kEnd);
+    languageCode(language, value, sizeof value);
+    s.append(kLanguageLabel).append(" = ").append(value).append(kEnd);
     for (const char* line : kIniNotice) s.append(line).append(kEnd);
     s.append(kNoticeLabel).append(" = ").append(kNoticeWords[noticeShown ? 1 : 0]).append(kEnd);
     for (const char* line : kIniKinds) s.append(line).append(kEnd);
@@ -836,13 +1014,51 @@ inline bool saveDue(bool unsaved, bool menuOpen, double sinceChange) {
     return unsaved && (!menuOpen || sinceChange >= kSaveAfter);
 }
 
-// Text broken into lines of at most maxChars characters (below kWrapChars, the line's buffer) at its spaces, never
-// inside a word that fits a line; a word longer than a line is cut. Text that does not fit maxLines ends in "..."
-// within maxChars. No line starts or ends with a space. Returns the lines written; allocates nothing.
-constexpr size_t kWrapChars = 64;      // a line's buffer; maxChars is below it
-constexpr char kEllipsis[] = "...";
+// Text broken into lines of at most maxChars columns (below kWrapChars, the line's buffer, in bytes) at its spaces,
+// never inside a word that fits a line; a word longer than a line (or CJK text, which is written without spaces) is cut
+// between characters, never inside a UTF-8 character. A CJK character is two columns wide, as the game's fonts draw it;
+// text without one is measured in characters, as before. Text that does not fit maxLines ends in "..." within maxChars,
+// its dots counted in columns. No line starts or ends with a space. Returns the lines written; allocates nothing.
+constexpr size_t kWrapChars = 96;      // a line's buffer; maxChars is below it, and a line is at most 1.5 bytes a column
+constexpr const char* kEllipsis = "...";
+
+// A UTF-8 character's bytes at s (4 at most, as many as are there) and its code point.
+inline int utf8Bytes(const char* s) {
+    const unsigned char c = static_cast<unsigned char>(*s);
+    if (c < 0x80) return 1;
+    if ((c >> 5) == 0x6 && s[1]) return 2;
+    if ((c >> 4) == 0xE && s[1] && s[2]) return 3;
+    if ((c >> 3) == 0x1E && s[1] && s[2] && s[3]) return 4;
+    return 1;
+}
+inline unsigned utf8CodePoint(const char* s) {
+    const unsigned char c = static_cast<unsigned char>(*s);
+    const int n = utf8Bytes(s);
+    unsigned cp = n == 1 ? c : n == 2 ? c & 0x1Fu : n == 3 ? c & 0x0Fu : c & 0x07u;
+    for (int i = 1; i < n; ++i) cp = (cp << 6) | (static_cast<unsigned char>(s[i]) & 0x3Fu);
+    return cp;
+}
+// Two columns wide: the CJK ranges Chinese, Japanese and Korean text is in, and their full-width forms.
+inline bool utf8Wide(unsigned cp) {
+    return (cp >= 0x1100 && cp <= 0x115F) || (cp >= 0x2E80 && cp <= 0x303E) || (cp >= 0x3041 && cp <= 0x33FF) ||
+           (cp >= 0x3400 && cp <= 0x4DBF) || (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0xA000 && cp <= 0xA4CF) ||
+           (cp >= 0xAC00 && cp <= 0xD7A3) || (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFE30 && cp <= 0xFE4F) ||
+           (cp >= 0xFF00 && cp <= 0xFF60) || (cp >= 0xFFE0 && cp <= 0xFFE6) ||
+           (cp >= 0x20000 && cp <= 0x3FFFD);
+}
+inline int utf8Cols(const char* s) { return utf8Wide(utf8CodePoint(s)) ? 2 : 1; }
+inline size_t textCols(const char* s, size_t bytes) {
+    size_t cols = 0;
+    for (size_t i = 0; i < bytes;) {
+        const int n = utf8Bytes(s + i);
+        cols += size_t(utf8Cols(s + i));
+        i += size_t(n);
+    }
+    return cols;
+}
+
 inline int wrapText(const char* s, size_t maxChars, int maxLines, char out[][kWrapChars]) {
-    maxChars = std::min(maxChars, kWrapChars - 1);
+    maxChars = std::min(maxChars, (kWrapChars - 1) * 2 / 3);
     if (!s || !maxChars || maxLines <= 0) return 0;
     while (*s == ' ') ++s;
     size_t rest = std::strlen(s);
@@ -851,25 +1067,38 @@ inline int wrapText(const char* s, size_t maxChars, int maxLines, char out[][kWr
     int lines = 0;
     while (rest && lines < maxLines) {
         char* line = out[lines++];
-        if (rest <= maxChars) {  // the rest fits this line
+        if (textCols(s, rest) <= maxChars) {  // the rest fits this line
             std::memcpy(line, s, rest);
             line[rest] = 0;
             break;
         }
         const bool last = lines == maxLines;
         const size_t room = last ? maxChars - std::min(dots, maxChars) : maxChars;
-        size_t cut = room;  // break before the last space within room, or cut a word longer than it
-        if (s[room] != ' ')
-            for (size_t k = room; k > 1; --k)
-                if (s[k - 1] == ' ') {
-                    cut = k - 1;
-                    break;
-                }
+        // The most characters that fit in room columns, the last space before them (not the first), and whether the
+        // character after them is a space: break there, or before the space, or cut the word.
+        size_t limit = 0, cols = 0, lastSpace = 0;
+        while (limit < rest) {
+            const int n = utf8Bytes(s + limit);
+            const int w = utf8Cols(s + limit);
+            if (cols + size_t(w) > room) break;
+            if (s[limit] == ' ' && limit > 0) lastSpace = limit;
+            cols += size_t(w);
+            limit += size_t(n);
+        }
+        size_t cut = limit < rest && s[limit] == ' ' ? limit : lastSpace ? lastSpace : limit;
+        if (cut == 0) cut = size_t(utf8Bytes(s));  // a character wider than the room: place it anyway, never loop
         size_t len = cut;
         while (len && s[len - 1] == ' ') --len;
         std::memcpy(line, s, len);
         line[len] = 0;
-        if (last) snprintf(line + len, kWrapChars - len, "%.*s", int(maxChars - len), kEllipsis);
+        if (last) {
+            const size_t used = textCols(line, len);
+            const size_t over = std::min(dots, maxChars > used ? maxChars - used : 0);
+            if (over && len + over < kWrapChars) {
+                std::memcpy(line + len, kEllipsis, over);
+                line[len + over] = 0;
+            }
+        }
         s += cut;
         rest -= cut;
         while (rest && *s == ' ') {

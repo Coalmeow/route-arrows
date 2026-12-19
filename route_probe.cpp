@@ -76,6 +76,7 @@ double g_prevTick = 0, g_tickInterval = 0;  // when the last tick began, and the
 
 int g_guard = 0;  // 0 not run yet, 1 passed, -1 failed
 char g_blockReason[48];
+int g_lang = solo::kLangEn;  // the menu's language (soloStart resolves the ini and Windows to it)
 // The game holds our chevron kind in its table of kinds: seen once per run of the plugin, after the guards. Until then
 // nothing of the route arrows starts. At a cold start of the game the plugin may tick before the game has loaded its
 // icon kinds, and arrows started then would keep the race's pink for the whole run.
@@ -1397,7 +1398,7 @@ void arrowsTick(double now) {
     if (!g_arrowsOn) return;
     if (g_iconBroken) {
         endArrows("a call into the game's icons failed");
-        showNotification("Route Arrows off: a call into the game's icons failed (see the log)");
+        showNotification(solo::tx(g_lang, solo::kTxIconOff));
         return;
     }
     if (g_colourDirty) {
@@ -1590,24 +1591,42 @@ void onSetting(bool& setting, bool on) {
     setting = on;
 }
 
-// The State text. The arrows' count names the kind of the route they follow first: "Mission route: 48 arrows".
-void stateText(char* out, size_t cap) {
+// A reason the plugin keeps in English (g_blockReason, g_arrowsRefused, g_notWanted) in the menu's language; the
+// State text shows it translated, while the log, the banner and the ini keep the English words.
+const char* reasonText(const char* why, int lang) {
+    if (!why) return "";
+    if (!std::strcmp(why, "wrong game build")) return solo::tx(lang, solo::kTxReasonWrongBuild);
+    if (!std::strcmp(why, "game base not found")) return solo::tx(lang, solo::kTxReasonNoBase);
+    if (!std::strcmp(why, "native missing")) return solo::tx(lang, solo::kTxReasonNativeMissing);
+    if (!std::strcmp(why, "a call into the game's icons failed earlier: not tried again until the game restarts"))
+        return solo::tx(lang, solo::kTxReasonIconBroken);
+    if (!std::strcmp(why, "the game's icon code is not the one this was written for"))
+        return solo::tx(lang, solo::kTxReasonIconSig);
+    if (!std::strcmp(why, "on foot")) return solo::tx(lang, solo::kTxOnFoot);
+    if (!std::strcmp(why, "stopped")) return solo::tx(lang, solo::kTxStopped);
+    return why;
+}
+
+// The State text in the menu's language. The arrows' count names the kind of the route they follow first: "Mission
+// route: 48 arrows".
+void stateText(char* out, size_t cap, int lang) {
     const char* colour = g_kindHolds == inEffect().colour ? ""
-                         : g_kindHolds < 0              ? " (in the race's pink: see the log)"
-                                                        : " (colour not changed: see the log)";
+                         : g_kindHolds < 0              ? solo::tx(lang, solo::kTxSuffixPink)
+                                                        : solo::tx(lang, solo::kTxSuffixNoColour);
     const int arrows = int(g_run.arrows.size()), hints = int(g_near.arrows.size());
-    const char* const route = solo::kKindNames[g_routeKind].route;
-    char shown[64];
-    if (hints) snprintf(shown, sizeof shown, "%s route: %d arrows, %d hints", route, arrows, hints);
-    else snprintf(shown, sizeof shown, "%s route: %d arrows", route, arrows);
-    if (g_guard == 0) snprintf(out, cap, "Starting");
-    else if (g_guard < 0) snprintf(out, cap, "Blocked: %s", g_blockReason);
-    else if (!g_iconsSeen) snprintf(out, cap, "Waiting for the game");
-    else if (!g_arrowsOn && g_arrowsRefused) snprintf(out, cap, "Not started: %s", g_arrowsRefused);
-    else if (!g_arrowsOn) snprintf(out, cap, "Off");
-    else if (g_notWanted) snprintf(out, cap, "Hidden: %s%s", g_notWanted, colour);
-    else if (g_arrowsWaiting) snprintf(out, cap, "Waiting for a route%s", colour);
-    else if (g_arrowsShort) snprintf(out, cap, "%s, the game has no chevron to spare%s", shown, colour);
+    const char* const route = solo::tx(lang, solo::kTxRouteWaypoint + g_routeKind);
+    char shown[96];
+    if (hints) snprintf(shown, sizeof shown, solo::tx(lang, solo::kTxRouteCountHints), route, arrows, hints);
+    else snprintf(shown, sizeof shown, solo::tx(lang, solo::kTxRouteCount), route, arrows);
+    if (g_guard == 0) snprintf(out, cap, "%s", solo::tx(lang, solo::kTxStarting));
+    else if (g_guard < 0) snprintf(out, cap, solo::tx(lang, solo::kTxBlocked), reasonText(g_blockReason, lang));
+    else if (!g_iconsSeen) snprintf(out, cap, "%s", solo::tx(lang, solo::kTxWaitingGame));
+    else if (!g_arrowsOn && g_arrowsRefused)
+        snprintf(out, cap, solo::tx(lang, solo::kTxNotStarted), reasonText(g_arrowsRefused, lang));
+    else if (!g_arrowsOn) snprintf(out, cap, "%s", solo::tx(lang, solo::kTxOff));
+    else if (g_notWanted) snprintf(out, cap, solo::tx(lang, solo::kTxHidden), reasonText(g_notWanted, lang), colour);
+    else if (g_arrowsWaiting) snprintf(out, cap, solo::tx(lang, solo::kTxWaitingRoute), colour);
+    else if (g_arrowsShort) snprintf(out, cap, solo::tx(lang, solo::kTxNoChevron), shown, colour);
     else snprintf(out, cap, "%s%s", shown, colour);
 }
 
