@@ -840,6 +840,7 @@ const char* startArrows() {
     for (const auto& l : lines) {
         l.first->pts.reserve(l.second);
         l.first->at.reserve(l.second);
+        l.first->dir.reserve(l.second);
         probe::lineClear(*l.first);  // nothing of an earlier start is kept behind a new one
     }
     g_smoothWork.reserve(kSmoothWorkMost);

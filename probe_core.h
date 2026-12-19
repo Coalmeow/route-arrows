@@ -82,16 +82,22 @@ inline double flatDist(V3 a, V3 b) {
 // A route point this close to the last one kept (flat, metres) repeats it, and is skipped.
 constexpr double kLineRepeat = 0.05;
 
+// A segment's flat unit direction: its end less its start, over its length. Kept on the line (dir), where project
+// asks for it once a segment instead of dividing it out for every point asked about.
+struct Unit2 { double x, y; };
+
 // The route as read this tick. Built with lineAdd only, so no segment is shorter than kLineRepeat.
 struct RouteLine {
     std::vector<V3> pts;
     std::vector<double> at;  // path length from pts[0] to each point
+    std::vector<Unit2> dir;  // pts[i] to pts[i + 1]: the unit direction (dx / len, dy / len); lineAdd keeps it
     bool whole;              // its last point is the route's own: it ends where the route does
 };
 
 inline void lineClear(RouteLine& l) {
     l.pts.clear();
     l.at.clear();
+    l.dir.clear();
     l.whole = false;
 }
 
@@ -103,6 +109,11 @@ inline bool lineAdd(RouteLine& l, V3 p, double until = std::numeric_limits<doubl
         const double d = flatDist(l.pts.back(), p);
         if (d <= kLineRepeat) return true;
         l.at.push_back(l.at.back() + d);
+        // The segment's direction by the very expression project worked out for every point asked about: same
+        // operands, same order, so the same doubles to the bit.
+        const size_t m = l.at.size();
+        const double len = l.at[m - 1] - l.at[m - 2];
+        l.dir.push_back({(double(p.x) - l.pts.back().x) / len, (double(p.y) - l.pts.back().y) / len});
     }
     l.pts.push_back(p);
     return l.at.back() < until;
@@ -131,25 +142,34 @@ struct LineSpot {
 // tie. So where the route passes over or under itself, a place is taken on its own level. With every height of the
 // line the same, and with heights that are not numbers (level with nothing), the result is the nearest point of all,
 // as by x and y alone, to the bit. Needs two points or more.
+//
+// The tick's largest work: holdArrows asks it of every arrow and stepNear of every hint, a few hundred segments each.
+// The segment's unit direction comes from the line (dir, kept by lineAdd) instead of two divisions a segment, and
+// offsets are compared as their squares, with one square root for the answer. The winning segment's root is the same
+// double as before; and two squared offsets that differ can round to the same root, a tie at the last bit, which then
+// goes to the later segment where comparing roots would keep the earlier.
 inline LineSpot project(const RouteLine& l, V3 p) {
     LineSpot best{};
-    double otherOff = std::numeric_limits<double>::infinity();  // the nearest point of a segment not on p's level
+    double bestOff2 = 0.0;  // the winner's off, squared
+    double otherOff2 = std::numeric_limits<double>::infinity();  // squared off of a segment not on p's level
     const size_t n = l.pts.size();
     for (size_t i = 0; i + 1 < n; ++i) {
         const V3 a = l.pts[i], b = l.pts[i + 1];
         const double len = l.at[i + 1] - l.at[i];
-        const double ux = (double(b.x) - a.x) / len, uy = (double(b.y) - a.y) / len;
+        const double ux = l.dir[i].x, uy = l.dir[i].y;
         const double px = double(p.x) - a.x, py = double(p.y) - a.y;
         const double s = px * ux + py * uy, t = std::min(std::max(s, 0.0), len);
-        const double ex = px - ux * t, ey = py - uy * t, off = std::sqrt(ex * ex + ey * ey);
+        const double ex = px - ux * t, ey = py - uy * t, off2 = ex * ex + ey * ey;
         const double z = a.z + t / len * (double(b.z) - a.z);
         const bool level = std::fabs(z - p.z) <= kLevelSame;
-        if (!level) otherOff = std::min(otherOff, off);
-        if (i > 0 && (level != best.level ? !level : off >= best.off)) continue;
+        if (!level) otherOff2 = std::min(otherOff2, off2);
+        if (i > 0 && (level != best.level ? !level : off2 >= bestOff2)) continue;
         const bool first = i == 0 && s <= 0, last = i + 2 == n && s >= len;
-        best = {l.at[i] + (first || last ? s : t), off, first, last, level};
+        best = {l.at[i] + (first || last ? s : t), 0.0, first, last, level};
+        bestOff2 = off2;
     }
-    best.stacked = best.level && otherOff < best.off;
+    best.off = std::sqrt(bestOff2);
+    best.stacked = best.level && std::sqrt(otherOff2) < best.off;
     return best;
 }
 
@@ -255,6 +275,7 @@ inline void smoothLine(const RouteLine& raw, RouteLine& out, std::vector<V3>& wo
     while (out.pts.size() > 1 && flatDist(out.pts.back(), end) <= kLineRepeat) {
         out.pts.pop_back();
         out.at.pop_back();
+        out.dir.pop_back();
     }
     lineAdd(out, end);
     out.whole = raw.whole && hi >= len;
